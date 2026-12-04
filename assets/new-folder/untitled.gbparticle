@@ -1,0 +1,41 @@
+formatVersion: "0.0"
+kind: particle
+uuid: 8c54260d-3136-4c2b-9b74-ac7be34231b8
+title: 新しい粒子
+description: ""
+ai:
+  initiallyAiGenerated: false
+  humanEdited: false
+  aiEdited: false
+  initialGeneration:
+    model: ""
+    prompt: ""
+  latestGeneration:
+    model: ""
+    prompt: ""
+data:
+  shape: circle
+  color: "#77d9ff"
+  alpha: 1
+  glow: 1.5
+  size: 12
+  trail:
+    enabled: true
+    length: 0.25
+    fade: 0.8
+  positionOffset:
+    x: 0
+    y: 0
+    z: 0
+  randomOffsets:
+    size:
+      range: 0.2
+      distributionEasing: null
+    alpha:
+      range: 0.1
+      distributionEasing: null
+  oscillations:
+    - property: size
+      range: 0.15
+      periodSeconds: 1.2
+      easing: QuadOut

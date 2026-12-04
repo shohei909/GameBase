@@ -36,12 +36,20 @@ button:disabled { opacity: .35; cursor: default; }
 .add-icon { margin-left: auto; color: #718094; font-size: 17px; }
 .workspace-section { min-height: 0; flex: 1; display: flex; flex-direction: column; border-top: 1px solid #252d39; padding-top: 17px; }
 .workspace-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 17px 13px 10px; }
+.workspace-heading-actions { display: flex; gap: 5px; }
 .workspace-name { max-width: 180px; overflow: hidden; color: #c5ceda; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-heading .nav-label { margin-bottom: 4px; }
 .file-list { overflow: auto; padding: 0 9px; }
 .file-button { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 5px; background: transparent; color: #aab5c4; text-align: left; font-size: 11px; overflow-wrap: anywhere; }
 .file-button span { flex: 0 0 auto; color: #62c9e8; }
 .file-button.active { background: #263445; color: #fff; }
+.workspace-tree { padding: 2px 7px 8px; }
+.tree-node { min-width: 0; }
+.tree-entry { width: 100%; min-height: 27px; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 4px; padding: 4px 8px 4px calc(8px + var(--tree-depth) * 12px); background: transparent; color: #aab5c4; text-align: left; font-size: 11px; }
+.tree-entry:hover { background: #222b38; color: #fff; }
+.tree-entry.selected { background: #263445; color: #fff; }
+.tree-icon { width: 12px; flex: 0 0 12px; color: #62c9e8; }
+.tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-empty { padding: 5px 11px; font-size: 11px; }
 .sidebar-bottom { padding: 13px 14px 16px; border-top: 1px solid #252d39; }
 .wide { width: 100%; }
@@ -137,6 +145,8 @@ button:disabled { opacity: .35; cursor: default; }
 .editor-tab { min-width: 128px; max-width: 220px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-right: 1px solid #293342; border-radius: 0; padding: 0 10px 0 12px; background: #171d27; color: #9aa8b8; font-size: 11px; }
 .editor-tab.active { border-top: 2px solid var(--accent); background: #202733; color: #edf3f8; }
 .editor-tab > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-dirty { display: none; flex: 0 0 auto; color: #f0b660; font-size: 9px; }
+.tab-dirty.visible { display: inline; }
 .tab-close { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: #7e8d9f; }
 .tab-close:hover { background: #303a48; color: #fff; }
 .new-tab { width: 38px; border: 0; border-right: 1px solid #293342; background: #171d27; color: #91a0b2; }
@@ -145,6 +155,37 @@ button:disabled { opacity: .35; cursor: default; }
 .setup-logo { margin: 0 auto 18px; width: 46px; height: 46px; font-size: 24px; }
 .setup-card h1 { margin: 10px 0 12px; font-size: 22px; }
 .setup-card p { margin: 0 auto 24px; max-width: 420px; color: #9aa7b6; font-size: 12px; line-height: 1.7; }
+.context-menu { position: fixed; z-index: 1000; min-width: 210px; padding: 5px; border: 1px solid #405064; border-radius: 7px; background: #1a212c; box-shadow: 0 12px 35px #000a; }
+.context-menu button { width: 100%; height: 32px; border: 0; border-radius: 4px; background: transparent; color: #d1dae6; text-align: left; padding: 0 9px; font-size: 11px; }
+.context-menu button:hover { background: #293849; color: #fff; }
+.spreadsheet-grid { border: 1px solid #344052; border-radius: 5px; overflow: hidden; }
+.spreadsheet-header { display: grid; grid-template-columns: 32px repeat(3, minmax(70px, 1fr)) 28px; min-height: 28px; border-bottom: 1px solid #344052; background: #202735; }
+.spreadsheet-corner { border-right: 1px solid #344052; }
+.spreadsheet-column { display: grid; place-items: center; border-right: 1px solid #344052; color: #8495a8; font: 9px "DM Mono", monospace; }
+.spreadsheet-action { border-left: 0; }
+.point-list { display: grid; gap: 0; }
+.spreadsheet-row { display: grid; grid-template-columns: 32px repeat(3, minmax(70px, 1fr)) 28px; min-height: 33px; border-bottom: 1px solid #303a49; }
+.spreadsheet-row:last-child { border-bottom: 0; }
+.spreadsheet-row input { width: 100%; height: 32px; border: 0; border-right: 1px solid #303a49; border-radius: 0; background: #171d27; }
+.point-index { display: grid; place-items: center; border-right: 1px solid #303a49; color: #7f8ea1; background: #1d2430; font: 9px "DM Mono", monospace; }
+.point-remove { width: 28px; height: 32px; border: 0; border-radius: 0; background: #1d2430; }
+.fill-handle { width: 12px; height: 12px; margin: 5px 0 0 auto; display: grid; place-items: center; border: 1px solid #69b9d1; border-radius: 50%; padding: 0; background: #69b9d1; color: #11151d; font-size: 5px; cursor: ns-resize; }
+.bezier-grid .spreadsheet-header { grid-template-columns: 32px repeat(2, minmax(70px, 1fr)); }
+.bezier-row { grid-template-columns: 32px repeat(2, minmax(70px, 1fr)); }
+.vector-grid, .compact-grid { display: grid; grid-template-columns: repeat(3, minmax(70px, 1fr)); gap: 8px; }
+.vector-grid label, .compact-grid label { display: flex; flex-direction: column; gap: 5px; color: #9aa8b8; font-size: 10px; }
+.compact-grid { grid-template-columns: repeat(3, minmax(120px, 1fr)); }
+.compact-grid label { justify-content: flex-end; }
+.human-grid .spreadsheet-header, .human-grid .spreadsheet-row { grid-template-columns: repeat(3, minmax(70px, 1fr)); }
+.human-grid .spreadsheet-row.two-column, .human-grid .spreadsheet-header.two-column { grid-template-columns: repeat(2, minmax(70px, 1fr)); }
+.human-grid .spreadsheet-row.four-column, .human-grid .spreadsheet-header.four-column { grid-template-columns: repeat(4, minmax(70px, 1fr)); }
+.human-grid .spreadsheet-row span { padding: 8px; border-right: 1px solid #303a49; }
+.reference-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.reference-editor label { display: flex; flex-direction: column; gap: 5px; color: #9aa8b8; font-size: 10px; }
+.emission-list { display: grid; gap: 8px; }
+.emission-grid { display: grid; grid-template-columns: repeat(5, minmax(110px, 1fr)); gap: 7px; padding: 8px; border: 1px solid #303a49; border-radius: 5px; }
+.emission-grid label { display: flex; flex-direction: column; gap: 5px; color: #9aa8b8; font-size: 9px; }
+.timeline-grid { display: grid; grid-template-columns: 2fr repeat(4, minmax(70px, 1fr)); }
 
 @media (max-width: 1150px) {
   .sidebar { width: 228px; flex-basis: 228px; }

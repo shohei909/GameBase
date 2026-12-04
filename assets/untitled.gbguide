@@ -1,0 +1,29 @@
+formatVersion: "0.0"
+kind: particle-guide-line
+uuid: 7e2dd52f-534c-4cee-a85f-abe32ba1e5b2
+title: 新しいガイド線
+description: ""
+ai:
+  initiallyAiGenerated: false
+  humanEdited: false
+  aiEdited: false
+  initialGeneration:
+    model: ""
+    prompt: ""
+  latestGeneration:
+    model: ""
+    prompt: ""
+data:
+  points:
+    - x: -0.8
+      y: 0
+      z: 0
+    - x: -0.25
+      y: 0.45
+      z: 0
+    - x: 0.3
+      y: -0.3
+      z: 0
+    - x: 0.8
+      y: 0
+      z: 0

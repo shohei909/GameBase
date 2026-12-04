@@ -42,33 +42,33 @@
     ],
     "fileAssociations": [
       {
-        "ext": "gamebase.particle-guide-line",
-        "name": "GameBase Particle Guide Line",
+        "ext": "gbguide",
+        "name": "GameBase Guide Line",
         "role": "Editor"
       },
       {
-        "ext": "gamebase.particle-easing",
-        "name": "GameBase Particle Easing",
+        "ext": "gbease",
+        "name": "GameBase Easing",
         "role": "Editor"
       },
       {
-        "ext": "gamebase.particle",
+        "ext": "gbparticle",
         "name": "GameBase Particle",
         "role": "Editor"
       },
       {
-        "ext": "gamebase.particle-emission-rule",
-        "name": "GameBase Particle Emission Rule",
+        "ext": "gbemit",
+        "name": "GameBase Emission Rule",
         "role": "Editor"
       },
       {
-        "ext": "gamebase.particle-line",
+        "ext": "gbline",
         "name": "GameBase Particle Line",
         "role": "Editor"
       },
       {
-        "ext": "gamebase.particle-scenario",
-        "name": "GameBase Particle Scenario",
+        "ext": "gbscenario",
+        "name": "GameBase Scenario",
         "role": "Editor"
       }
     ],

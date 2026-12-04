@@ -1,0 +1,25 @@
+formatVersion: "0.0"
+kind: particle-easing
+uuid: 51211d98-2680-4bb7-92ac-f85ebda16445
+title: 新しいカスタムイージング
+description: ""
+ai:
+  initiallyAiGenerated: false
+  humanEdited: false
+  aiEdited: false
+  initialGeneration:
+    model: ""
+    prompt: ""
+  latestGeneration:
+    model: ""
+    prompt: ""
+data:
+  controlPoints:
+    - x: 0
+      y: 0
+    - x: 0.25
+      y: 0.1
+    - x: 0.25
+      y: 1
+    - x: 1
+      y: 1

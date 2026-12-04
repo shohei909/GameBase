@@ -15,7 +15,7 @@ export const PARTS = {
     icon: "∿",
     description: "時間や値の変化をベジェ曲線で定義するプリセットです。",
     fields: [
-      { key: "controlPoints", label: "ベジェ制御点", type: "json" },
+      { key: "controlPoints", label: "ベジェ制御点", type: "bezier" },
     ],
     initial: { controlPoints: [{ x: 0, y: 0 }, { x: 0.25, y: 0.1 }, { x: 0.25, y: 1 }, { x: 1, y: 1 }] },
   },
@@ -26,28 +26,18 @@ export const PARTS = {
     description: "移動ルールを持たない粒子の見た目と、時間変化・ばらつきを定義します。",
     fields: [
       { key: "shape", label: "形状", type: "select", options: ["circle", "square", "star", "ring"] },
-      { key: "color", label: "色 (RGB)", type: "color" },
+      { key: "color", label: "光の色", type: "color" },
+      { key: "coreColor", label: "中心の色", type: "color" },
       { key: "alpha", label: "アルファ", type: "number", min: 0, max: 1, step: 0.01 },
       { key: "glow", label: "発光強度", type: "number", min: 0, max: 10, step: 0.1 },
       { key: "size", label: "サイズ", type: "number", min: 0, max: 100, step: 0.1 },
-      { key: "sizeOverLife", label: "寿命によるサイズ変化", type: "number", min: 0, max: 10, step: 0.05 },
-      { key: "alphaOverLife", label: "寿命によるアルファ変化", type: "number", min: 0, max: 2, step: 0.05 },
-      { key: "bloom", label: "ブルーム強度", type: "number", min: 0, max: 10, step: 0.1 },
-      { key: "softness", label: "ソフトパーティクル度", type: "number", min: 0, max: 1, step: 0.01 },
-      { key: "blendMode", label: "ブレンドモード", type: "select", options: ["additive", "alpha", "multiply"] },
-      { key: "colorGradient", label: "カラーグラデーション", type: "json" },
-      { key: "noise", label: "ノイズ・揺らぎ", type: "json" },
       { key: "trail", label: "軌跡設定", type: "json" },
       { key: "positionOffset", label: "位置オフセット", type: "json" },
       { key: "randomOffsets", label: "ランダムオフセット", type: "json" },
       { key: "oscillations", label: "揺らぎ (複数合成可)", type: "json" },
     ],
     initial: {
-      shape: "circle", color: "#77d9ff", alpha: 1, glow: 1.5, size: 12,
-      sizeOverLife: 1, alphaOverLife: 1, bloom: 2.5, softness: 0.65,
-      blendMode: "additive",
-      colorGradient: { start: "#77d9ff", middle: "#ffffff", end: "#7a4cff" },
-      noise: { scale: 1.2, speed: 0.8, strength: 0.15 },
+      shape: "circle", color: "#77d9ff", coreColor: "#ffffff", alpha: 1, glow: 1.5, size: 12,
       trail: { enabled: true, length: 0.25, fade: 0.8 },
       positionOffset: { x: 0, y: 0, z: 0 },
       randomOffsets: { size: { range: 0.2, distributionEasing: null }, alpha: { range: 0.1, distributionEasing: null } },
@@ -126,7 +116,7 @@ export const PARTS = {
 } as const;
 
 export type PartKind = (typeof PARTS)[keyof typeof PARTS]["kind"];
-export type FieldType = "json" | "number" | "text" | "select" | "color" | "points";
+export type FieldType = "json" | "number" | "text" | "select" | "color" | "points" | "bezier";
 export type PartDocument = {
   formatVersion: string;
   kind: PartKind;
@@ -194,5 +184,13 @@ export function partDefinition(kind: PartKind) {
 }
 
 export function extensionForKind(kind: PartKind): string {
-  return `.gamebase.${kind}`;
+  const extensions: Record<PartKind, string> = {
+    "particle-guide-line": ".gbguide",
+    "particle-easing": ".gbease",
+    "particle": ".gbparticle",
+    "particle-emission-rule": ".gbemit",
+    "particle-line": ".gbline",
+    "particle-scenario": ".gbscenario",
+  };
+  return extensions[kind];
 }

@@ -1,19 +1,27 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions } from "electron";
 import { promises as fs } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 
 const partExtensions = [
-  ".gamebase.particle-guide-line",
-  ".gamebase.particle-easing",
-  ".gamebase.particle",
-  ".gamebase.particle-emission-rule",
-  ".gamebase.particle-line",
-  ".gamebase.particle-scenario",
+  ".gbguide",
+  ".gbease",
+  ".gbparticle",
+  ".gbemit",
+  ".gbline",
+  ".gbscenario",
 ];
 let mainWindow: BrowserWindow | null = null;
 let queuedFile: string | null = null;
+let queuedWorkspace: string | null = null;
+const appSettingsPath = path.join(app.getPath("userData"), "gamebase-settings.json");
+type AppSettings = { lastWorkspace: string | null; recentWorkspaces: string[]; window: { x?: number; y?: number; width: number; height: number; maximized: boolean } };
+let appSettings: AppSettings = {
+  lastWorkspace: null,
+  recentWorkspaces: [],
+  window: { width: 1440, height: 900, maximized: false },
+};
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) app.quit();
@@ -31,6 +39,40 @@ function sendOpenFile(filePath: string): void {
   }
 }
 
+async function resolveWorkspaceInput(inputPath: string): Promise<string | null> {
+  try {
+    const resolved = path.resolve(inputPath);
+    const stat = await fs.stat(resolved);
+    if (stat.isDirectory()) {
+      const projectFile = path.join(resolved, ".gamebase.workspace");
+      try {
+        await fs.access(projectFile);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await fs.writeFile(
+          projectFile,
+          stringify({ formatVersion: "0.0", workspaceName: path.basename(resolved) }, { indent: 2, lineWidth: 0 }),
+          "utf8",
+        );
+      }
+      return resolved;
+    }
+    if (stat.isFile() && path.basename(resolved) === ".gamebase.workspace") return path.dirname(resolved);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function sendOpenWorkspace(root: string): void {
+  rememberWorkspace(root);
+  if (mainWindow?.webContents) {
+    mainWindow.webContents.send("workspace:open", root);
+  } else {
+    queuedWorkspace = root;
+  }
+}
+
 function resolveInsideWorkspace(root: string, relativePath: string): string {
   const resolvedRoot = path.resolve(root);
   const resolvedPath = path.resolve(resolvedRoot, relativePath);
@@ -45,10 +87,96 @@ function hash(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+async function loadAppSettings(): Promise<void> {
+  try {
+    appSettings = {
+      ...appSettings,
+      ...(JSON.parse(await fs.readFile(appSettingsPath, "utf8")) as Partial<AppSettings>),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function saveAppSettings(): Promise<void> {
+  await fs.mkdir(path.dirname(appSettingsPath), { recursive: true });
+  await fs.writeFile(appSettingsPath, JSON.stringify(appSettings, null, 2), "utf8");
+}
+
+function rememberWorkspace(root: string): void {
+  appSettings.lastWorkspace = root;
+  appSettings.recentWorkspaces = [
+    root,
+    ...appSettings.recentWorkspaces.filter((item) => item !== root),
+  ].slice(0, 10);
+  void saveAppSettings();
+  buildMenu();
+}
+
+function sendMenuCommand(command: string): void {
+  mainWindow?.webContents.send("menu:command", command);
+}
+
+function buildMenu(): void {
+  const recent: MenuItemConstructorOptions[] = appSettings.recentWorkspaces.map((workspacePath) => ({
+    label: workspacePath,
+    click: () => mainWindow?.webContents.send("workspace:open", workspacePath),
+  }));
+  if (!recent.length) recent.push({ label: "最近開いたワークスペースはありません", enabled: false });
+
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: "ファイル",
+      submenu: [
+        { label: "ワークスペースを開く...", accelerator: "CmdOrCtrl+Shift+O", click: () => sendMenuCommand("open-workspace") },
+        { label: "ファイルを開く...", accelerator: "CmdOrCtrl+O", click: () => sendMenuCommand("open-file") },
+        { label: "保存", accelerator: "CmdOrCtrl+S", click: () => sendMenuCommand("save") },
+        { type: "separator" },
+        { label: "最近開いたワークスペース", submenu: recent },
+      ],
+    },
+    {
+      label: "編集",
+      submenu: [
+        { label: "元に戻す", accelerator: "CmdOrCtrl+Z", click: () => sendMenuCommand("undo") },
+        { label: "やり直す", accelerator: "CmdOrCtrl+Y", click: () => sendMenuCommand("redo") },
+        { type: "separator" },
+        { label: "切り取り", accelerator: "CmdOrCtrl+X", role: "cut" },
+        { label: "コピー", accelerator: "CmdOrCtrl+C", role: "copy" },
+        { label: "貼り付け", accelerator: "CmdOrCtrl+V", role: "paste" },
+        { label: "すべて選択", accelerator: "CmdOrCtrl+A", role: "selectAll" },
+      ],
+    },
+    {
+      label: "表示",
+      submenu: [
+        { label: "再読み込み", accelerator: "CmdOrCtrl+R", role: "reload" },
+        { label: "開発者ツール", accelerator: "F12", role: "toggleDevTools" },
+        { type: "separator" },
+        { label: "拡大", accelerator: "CmdOrCtrl+Plus", role: "zoomIn" },
+        { label: "縮小", accelerator: "CmdOrCtrl+-", role: "zoomOut" },
+        { label: "拡大率をリセット", accelerator: "CmdOrCtrl+0", role: "resetZoom" },
+        { label: "全画面表示", accelerator: "F11", role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "ウィンドウ",
+      submenu: [
+        { label: "最小化", role: "minimize" },
+        { label: "閉じる", accelerator: "CmdOrCtrl+W", role: "close" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow(): void {
+  const state = appSettings.window;
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    x: state.x,
+    y: state.y,
+    width: state.width || 1440,
+    height: state.height || 900,
     minWidth: 1050,
     minHeight: 680,
     backgroundColor: "#11151d",
@@ -65,7 +193,27 @@ function createWindow(): void {
       mainWindow?.webContents.send("file:open", queuedFile);
       queuedFile = null;
     }
+    if (queuedWorkspace) {
+      mainWindow?.webContents.send("workspace:open", queuedWorkspace);
+      queuedWorkspace = null;
+    }
   });
+  if (state.maximized) mainWindow.maximize();
+
+  const saveWindowState = (): void => {
+    if (!mainWindow) return;
+    const bounds = mainWindow.getBounds();
+    appSettings.window = {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      maximized: mainWindow.isMaximized(),
+    };
+    void saveAppSettings();
+  };
+  mainWindow.on("resize", saveWindowState);
+  mainWindow.on("move", saveWindowState);
 
   if (!app.isPackaged) {
     void mainWindow.loadURL("http://127.0.0.1:5173");
@@ -77,22 +225,40 @@ function createWindow(): void {
   });
 }
 
-app.on("open-file", (event, filePath) => {
+app.on("open-file", async (event, filePath) => {
   event.preventDefault();
-  sendOpenFile(filePath);
+  if (isPartFile(filePath)) sendOpenFile(filePath);
+  else {
+    const workspace = await resolveWorkspaceInput(filePath);
+    if (workspace) sendOpenWorkspace(workspace);
+  }
 });
 
-app.on("second-instance", (_event, commandLine) => {
-  const filePath = commandLine.slice(1).find(isPartFile);
-  if (filePath) sendOpenFile(filePath);
+app.on("second-instance", async (_event, commandLine) => {
+  const inputs = commandLine.slice(1).filter((item) => item && item !== "." && item !== ".." && !item.startsWith("-"));
+  for (const input of inputs) {
+    if (isPartFile(input)) sendOpenFile(input);
+    else {
+      const workspace = await resolveWorkspaceInput(input);
+      if (workspace) sendOpenWorkspace(workspace);
+    }
+  }
   if (mainWindow?.isMinimized()) mainWindow.restore();
   mainWindow?.focus();
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
-  const launchFile = process.argv.slice(1).find(isPartFile);
-  if (launchFile) queuedFile = launchFile;
+  await loadAppSettings();
+  buildMenu();
+  const launchInputs = process.argv.slice(1).filter((item) => item && item !== "." && item !== ".." && !item.startsWith("-"));
+  for (const input of launchInputs) {
+    if (isPartFile(input)) queuedFile = input;
+    else {
+      const workspace = await resolveWorkspaceInput(input);
+      if (workspace) queuedWorkspace = workspace;
+    }
+  }
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -108,10 +274,40 @@ ipcMain.handle("workspace:choose", async () => {
     properties: ["openDirectory"],
     title: "ワークスペースを選択",
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled || !result.filePaths[0]) return null;
+  rememberWorkspace(result.filePaths[0]);
+  return result.filePaths[0];
+});
+
+ipcMain.handle("app:get-settings", async () => appSettings);
+
+ipcMain.handle("workspace:open-request", async () => {
+  const result = await dialog.showOpenDialog(mainWindow!, {
+    properties: ["openDirectory"],
+    title: "ワークスペースを開く",
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  rememberWorkspace(result.filePaths[0]);
+  return result.filePaths[0];
+});
+
+ipcMain.handle("workspace:read-personal", async (_event, root: string) => {
+  const filePath = path.join(root, ".gamebase.personal.yaml");
+  try {
+    return parse(await fs.readFile(filePath, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+});
+
+ipcMain.handle("workspace:write-personal", async (_event, root: string, state: unknown) => {
+  const filePath = path.join(root, ".gamebase.personal.yaml");
+  await fs.writeFile(filePath, stringify(state, { indent: 2, lineWidth: 0 }), "utf8");
 });
 
 ipcMain.handle("workspace:initialize", async (_event, root: string) => {
+  rememberWorkspace(root);
   const projectFile = path.join(root, ".gamebase.workspace");
   try {
     await fs.access(projectFile);
@@ -125,6 +321,107 @@ ipcMain.handle("workspace:initialize", async (_event, root: string) => {
   }
 });
 
+ipcMain.handle("workspace:create-folder", async (_event, root: string, relativeName: string) => {
+  let target = resolveInsideWorkspace(root, relativeName);
+  let sequence = 2;
+  while (true) {
+    try {
+      await fs.access(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      throw error;
+    }
+    const parsed = path.parse(target);
+    target = path.join(parsed.dir, `${parsed.name}-${sequence}`);
+    sequence++;
+  }
+  await fs.mkdir(target, { recursive: false });
+  return target;
+});
+
+ipcMain.handle("workspace:create-file", async (_event, root: string, relativeName: string) => {
+  let target = resolveInsideWorkspace(root, relativeName);
+  let sequence = 2;
+  while (true) {
+    try {
+      await fs.access(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      throw error;
+    }
+    const parsed = path.parse(target);
+    target = path.join(parsed.dir, `${parsed.name}-${sequence}${parsed.ext}`);
+    sequence++;
+  }
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, "", "utf8");
+  return target;
+});
+
+ipcMain.handle("workspace:rename", async (_event, root: string, relativePathValue: string, newName: string) => {
+  const source = resolveInsideWorkspace(root, relativePathValue);
+  const target = path.join(path.dirname(source), path.basename(newName));
+  const resolvedTarget = resolveInsideWorkspace(root, path.relative(root, target));
+  await fs.rename(source, resolvedTarget);
+  return path.relative(root, resolvedTarget).replace(/[\\/]/g, "/");
+});
+
+ipcMain.handle("workspace:create-part", async (_event, root: string, relativeName: string, kind: string) => {
+  const extensionMap: Record<string, string> = {
+    "particle-guide-line": ".gbguide",
+    "particle-easing": ".gbease",
+    "particle": ".gbparticle",
+    "particle-emission-rule": ".gbemit",
+    "particle-line": ".gbline",
+    "particle-scenario": ".gbscenario",
+  };
+  const labels: Record<string, string> = {
+    "particle-guide-line": "ガイド線",
+    "particle-easing": "カスタムイージング",
+    "particle": "粒子",
+    "particle-emission-rule": "放出ルール",
+    "particle-line": "パーティクルライン",
+    "particle-scenario": "パーティクルシナリオ",
+  };
+  const extension = extensionMap[kind];
+  if (!extension) throw new Error(`Unknown part kind: ${kind}`);
+  const name = relativeName.trim();
+  const baseName = name ? (name.endsWith(extension) ? name : `${name}${extension}`) : `untitled${extension}`;
+  let target = resolveInsideWorkspace(root, baseName);
+  let sequence = 2;
+  while (true) {
+    try {
+      await fs.access(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      throw error;
+    }
+    const parsed = path.parse(target);
+    target = path.join(parsed.dir, `${parsed.name}-${sequence}${parsed.ext}`);
+    sequence++;
+  }
+  const initialDataByKind: Record<string, unknown> = {
+    "particle-guide-line": { points: [{ x: -0.8, y: 0, z: 0 }, { x: -0.25, y: 0.45, z: 0 }, { x: 0.3, y: -0.3, z: 0 }, { x: 0.8, y: 0, z: 0 }] },
+    "particle-easing": { controlPoints: [{ x: 0, y: 0 }, { x: 0.25, y: 0.1 }, { x: 0.25, y: 1 }, { x: 1, y: 1 }] },
+    "particle": { shape: "circle", color: "#77d9ff", alpha: 1, glow: 1.5, size: 12, trail: { enabled: true, length: 0.25, fade: 0.8 }, positionOffset: { x: 0, y: 0, z: 0 }, randomOffsets: { size: { range: 0.2, distributionEasing: null }, alpha: { range: 0.1, distributionEasing: null } }, oscillations: [{ property: "size", range: 0.15, periodSeconds: 1.2, easing: "QuadOut" }] },
+    "particle-emission-rule": { startTime: 0, endTime: 1, startRate: 20, endRate: 0, rateEasing: "Linear", initialOffset: { x: 0, y: 0, z: 0 }, velocity: { magnitude: 1, directions: [{ direction: "lineForward", weight: 1 }] }, airResistance: 0.1, acceleration: { magnitude: 0, directions: [{ direction: "ground", weight: 1 }] }, lineFollow: 0, randomOffsets: { velocity: { range: 0.2, distributionEasing: "QuadOut" } } },
+    "particle-line": { guideLine: { path: "", uuid: "" }, emissions: [{ emissionRule: { path: "", uuid: "" }, startPointEasing: "Linear", particle: { path: "", uuid: "" }, fade: { in: 0.15, out: 0.25, easing: "QuadOut" } }] },
+    "particle-scenario": { timeline: [{ line: { path: "", uuid: "" }, startTime: 0, endTime: 3, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, fadeIn: 0.2, fadeOut: 0.4, echo: { count: 1, interval: 0.2, positionDelta: { x: 0, y: 0, z: 0 }, rotationDelta: { x: 0, y: 0, z: 0 }, scaleDelta: { x: 0, y: 0, z: 0 } } }], outputPath: "build/particle-effect.msgpack" },
+  };
+  const initialData = initialDataByKind[kind];
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, stringify({
+    formatVersion: "0.0",
+    kind,
+    uuid: randomUUID(),
+    title: `新しい${labels[kind]}`,
+    description: "",
+    ai: { initiallyAiGenerated: false, humanEdited: false, aiEdited: false, initialGeneration: { model: "", prompt: "" }, latestGeneration: { model: "", prompt: "" } },
+    data: initialData,
+  }, { indent: 2, lineWidth: 0 }), "utf8");
+  return target;
+});
+
 ipcMain.handle("file:open-dialog", async () => {
   const result = await dialog.showOpenDialog(mainWindow!, {
     properties: ["openFile"],
@@ -134,7 +431,15 @@ ipcMain.handle("file:open-dialog", async () => {
 });
 
 ipcMain.handle("file:save-dialog", async (_event, kind: string, suggestedName: string) => {
-  const extension = partExtensions.find((ext) => ext.endsWith(kind));
+  const extensionMap: Record<string, string> = {
+    "particle-guide-line": ".gbguide",
+    "particle-easing": ".gbease",
+    "particle": ".gbparticle",
+    "particle-emission-rule": ".gbemit",
+    "particle-line": ".gbline",
+    "particle-scenario": ".gbscenario",
+  };
+  const extension = extensionMap[kind];
   if (!extension) throw new Error(`Unknown part kind: ${kind}`);
   const result = await dialog.showSaveDialog(mainWindow!, {
     defaultPath: `${suggestedName}${extension}`,
@@ -237,4 +542,38 @@ ipcMain.handle("workspace:list", async (_event, root: string) => {
   }
   await visit(root);
   return results;
+});
+
+ipcMain.handle("workspace:tree", async (_event, root: string) => {
+  type TreeNode = { name: string; path: string; type: "file" | "directory"; children: TreeNode[] };
+  const excluded = new Set([".gamebase.workspace", ".gamebase.personal.yaml", "node_modules"]);
+  async function visit(directory: string): Promise<TreeNode[]> {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    entries.sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    const nodes: TreeNode[] = [];
+    for (const entry of entries) {
+      if (excluded.has(entry.name)) continue;
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        nodes.push({
+          name: entry.name,
+          path: path.relative(root, fullPath).replace(/[\\/]/g, "/"),
+          type: "directory",
+          children: await visit(fullPath),
+        });
+      } else {
+        nodes.push({
+          name: entry.name,
+          path: path.relative(root, fullPath).replace(/[\\/]/g, "/"),
+          type: "file",
+          children: [],
+        });
+      }
+    }
+    return nodes;
+  }
+  return visit(root);
 });
