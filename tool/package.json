@@ -1,0 +1,83 @@
+{
+  "name": "gamebase-particle-tool",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GameBase particle asset authoring tool",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:main\" \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "dev:main": "tsc -p tsconfig.electron.json --watch",
+    "dev:renderer": "vite --host 127.0.0.1",
+    "dev:electron": "wait-on tcp:5173 dist-electron/main.js && electron .",
+    "build": "tsc -p tsconfig.electron.json && vite build",
+    "typecheck": "tsc -p tsconfig.electron.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "start": "electron .",
+    "dist:win": "npm run build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "@msgpack/msgpack": "^3.1.2",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "concurrently": "^9.1.2",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.gamebase.particle-studio",
+    "productName": "GameBase Particle Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "gamebase.particle-guide-line",
+        "name": "GameBase Particle Guide Line",
+        "role": "Editor"
+      },
+      {
+        "ext": "gamebase.particle-easing",
+        "name": "GameBase Particle Easing",
+        "role": "Editor"
+      },
+      {
+        "ext": "gamebase.particle",
+        "name": "GameBase Particle",
+        "role": "Editor"
+      },
+      {
+        "ext": "gamebase.particle-emission-rule",
+        "name": "GameBase Particle Emission Rule",
+        "role": "Editor"
+      },
+      {
+        "ext": "gamebase.particle-line",
+        "name": "GameBase Particle Line",
+        "role": "Editor"
+      },
+      {
+        "ext": "gamebase.particle-scenario",
+        "name": "GameBase Particle Scenario",
+        "role": "Editor"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
