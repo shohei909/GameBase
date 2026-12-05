@@ -9,7 +9,7 @@ message Vec2 {
   float y = 2;
 }
 
-message ParticleEasing {
+message Easing {
   string format_version = 1;
   string uuid = 2;
   // ベジェ制御点

@@ -1,4 +1,31 @@
 syntax = "proto3";
 package gamebase.particle;
 
+message Color {
+    // RGB
+    ArgbColor core_argb = 8;
+    // HSV
+    AhsvColor core_ahsv = 16;
+}
 
+message ArgbColor {
+  // A
+  float alpha = 1;
+  // R
+  float r = 2;
+  // G
+  float g = 3;
+  // B
+  float b = 4;
+}
+
+message AhsvColor {
+  // A
+  float alpha = 1;
+  // H
+  float h = 2;
+  // S
+  float s = 3;
+  // V
+  float v = 4;
+}
