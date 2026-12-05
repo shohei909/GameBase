@@ -1,0 +1,9 @@
+inputs:
+  - path: new-folder\untitled.gbparticle
+    hash: 43c4f19df4e3510cfafd4da612a40f252a2336e3a30a1fe821d47e489eb52eda
+    lastWriteTime: 1796396343581.1914
+output:
+  path: out/new-folder/untitled.gbparticle.msgpack
+  hash: 3cf30e02958c67e5b2e9d9748c8b94bd65da0fcbc572d157d0d5ba711435f90d
+  lastWriteTime: 1796396343610.1921
+outputProgramVersion: 0.1.0

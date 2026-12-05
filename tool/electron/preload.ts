@@ -21,6 +21,10 @@ contextBridge.exposeInMainWorld("gamebase", {
     ipcRenderer.invoke("workspace:create-file", root, relativeName),
   renameWorkspaceEntry: (root: string, relativePath: string, newName: string): Promise<string> =>
     ipcRenderer.invoke("workspace:rename", root, relativePath, newName),
+  moveWorkspaceEntry: (root: string, relativeSource: string, relativeDirectory: string): Promise<string> =>
+    ipcRenderer.invoke("workspace:move", root, relativeSource, relativeDirectory),
+  deleteWorkspaceEntry: (root: string, relativePath: string): Promise<string> =>
+    ipcRenderer.invoke("workspace:delete", root, relativePath),
   listWorkspaceTree: (root: string): Promise<Array<{ name: string; path: string; type: "file" | "directory"; children: unknown[] }>> =>
     ipcRenderer.invoke("workspace:tree", root),
   chooseOpenFile: (): Promise<string | null> =>
@@ -29,6 +33,8 @@ contextBridge.exposeInMainWorld("gamebase", {
     ipcRenderer.invoke("file:save-dialog", kind, suggestedName),
   readText: (filePath: string): Promise<string> =>
     ipcRenderer.invoke("file:read", filePath),
+  readBinary: (filePath: string): Promise<number[]> =>
+    ipcRenderer.invoke("file:read-binary", filePath),
   writeText: (filePath: string, content: string): Promise<void> =>
     ipcRenderer.invoke("file:write", filePath, content),
   listFiles: (root: string): Promise<string[]> =>

@@ -360,8 +360,46 @@ ipcMain.handle("workspace:create-file", async (_event, root: string, relativeNam
 
 ipcMain.handle("workspace:rename", async (_event, root: string, relativePathValue: string, newName: string) => {
   const source = resolveInsideWorkspace(root, relativePathValue);
-  const target = path.join(path.dirname(source), path.basename(newName));
+  const stat = await fs.stat(source);
+  let normalizedName = path.basename(newName);
+  if (stat.isFile()) {
+    const sourceExtension = path.extname(source);
+    if (sourceExtension && !normalizedName.toLowerCase().endsWith(sourceExtension.toLowerCase())) {
+      normalizedName = `${normalizedName}${sourceExtension}`;
+    }
+  }
+  const target = path.join(path.dirname(source), normalizedName);
+  const resolvedTarget = path.resolve(target);
+  if (!resolvedTarget.startsWith(path.resolve(root) + path.sep) && resolvedTarget !== path.resolve(root)) {
+    throw new Error("Invalid rename target");
+  }
+  try {
+    await fs.access(resolvedTarget);
+    if (path.resolve(source) !== resolvedTarget) throw new Error("同名のファイルまたはフォルダーが既にあります");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (path.resolve(source) === resolvedTarget) return path.relative(root, resolvedTarget).replace(/[\\/]/g, "/");
+  await fs.rename(source, resolvedTarget);
+  return path.relative(root, resolvedTarget).replace(/[\\/]/g, "/");
+});
+
+ipcMain.handle("workspace:move", async (_event, root: string, relativeSource: string, relativeDirectory: string) => {
+  const source = resolveInsideWorkspace(root, relativeSource);
+  const directory = relativeDirectory.trim()
+    ? resolveInsideWorkspace(root, relativeDirectory)
+    : path.resolve(root);
+  const target = path.join(directory, path.basename(source));
   const resolvedTarget = resolveInsideWorkspace(root, path.relative(root, target));
+  if (path.resolve(source) === resolvedTarget) {
+    return path.relative(root, resolvedTarget).replace(/[\\/]/g, "/");
+  }
+  try {
+    await fs.access(resolvedTarget);
+    throw new Error("移動先に同名の項目が既にあります");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   await fs.rename(source, resolvedTarget);
   return path.relative(root, resolvedTarget).replace(/[\\/]/g, "/");
 });
@@ -403,10 +441,10 @@ ipcMain.handle("workspace:create-part", async (_event, root: string, relativeNam
   const initialDataByKind: Record<string, unknown> = {
     "particle-guide-line": { points: [{ x: -0.8, y: 0, z: 0 }, { x: -0.25, y: 0.45, z: 0 }, { x: 0.3, y: -0.3, z: 0 }, { x: 0.8, y: 0, z: 0 }] },
     "particle-easing": { controlPoints: [{ x: 0, y: 0 }, { x: 0.25, y: 0.1 }, { x: 0.25, y: 1 }, { x: 1, y: 1 }] },
-    "particle": { shape: "circle", color: "#77d9ff", alpha: 1, glow: 1.5, size: 12, trail: { enabled: true, length: 0.25, fade: 0.8 }, positionOffset: { x: 0, y: 0, z: 0 }, randomOffsets: { size: { range: 0.2, distributionEasing: null }, alpha: { range: 0.1, distributionEasing: null } }, oscillations: [{ property: "size", range: 0.15, periodSeconds: 1.2, easing: "QuadOut" }] },
+    "particle": { shape: "circle", imagePath: "", orientation: 0, rotation: 0, glowColorMode: "ARGB", glowColor: { mode: "ARGB", a: 1, r: 119 / 255, g: 217 / 255, b: 1 }, coreColorMode: "ARGB", coreColor: { mode: "ARGB", a: 1, r: 1, g: 1, b: 1 }, glow: 1.5, size: 12, afterglow: 20, positionOffset: { x: 0, y: 0, z: 0 } },
     "particle-emission-rule": { startTime: 0, endTime: 1, startRate: 20, endRate: 0, rateEasing: "Linear", initialOffset: { x: 0, y: 0, z: 0 }, velocity: { magnitude: 1, directions: [{ direction: "lineForward", weight: 1 }] }, airResistance: 0.1, acceleration: { magnitude: 0, directions: [{ direction: "ground", weight: 1 }] }, lineFollow: 0, randomOffsets: { velocity: { range: 0.2, distributionEasing: "QuadOut" } } },
     "particle-line": { guideLine: { path: "", uuid: "" }, emissions: [{ emissionRule: { path: "", uuid: "" }, startPointEasing: "Linear", particle: { path: "", uuid: "" }, fade: { in: 0.15, out: 0.25, easing: "QuadOut" } }] },
-    "particle-scenario": { timeline: [{ line: { path: "", uuid: "" }, startTime: 0, endTime: 3, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, fadeIn: 0.2, fadeOut: 0.4, echo: { count: 1, interval: 0.2, positionDelta: { x: 0, y: 0, z: 0 }, rotationDelta: { x: 0, y: 0, z: 0 }, scaleDelta: { x: 0, y: 0, z: 0 } } }], outputPath: "build/particle-effect.msgpack" },
+    "particle-scenario": { timeline: [{ line: { path: "", uuid: "" }, startTime: 0, endTime: 3, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, fadeIn: 0.2, fadeOut: 0.4, echo: { count: 1, interval: 0.2, positionDelta: { x: 0, y: 0, z: 0 }, rotationDelta: { x: 0, y: 0, z: 0 }, scaleDelta: { x: 0, y: 0, z: 0 } } }], outputPath: "build/particle-effect.pb" },
   };
   const initialData = initialDataByKind[kind];
   await fs.mkdir(path.dirname(target), { recursive: true });
@@ -414,7 +452,6 @@ ipcMain.handle("workspace:create-part", async (_event, root: string, relativeNam
     formatVersion: "0.0",
     kind,
     uuid: randomUUID(),
-    title: `新しい${labels[kind]}`,
     description: "",
     ai: { initiallyAiGenerated: false, humanEdited: false, aiEdited: false, initialGeneration: { model: "", prompt: "" }, latestGeneration: { model: "", prompt: "" } },
     data: initialData,
@@ -449,6 +486,17 @@ ipcMain.handle("file:save-dialog", async (_event, kind: string, suggestedName: s
 });
 
 ipcMain.handle("file:read", async (_event, filePath: string) => fs.readFile(filePath, "utf8"));
+ipcMain.handle("file:read-binary", async (_event, filePath: string) => Array.from(await fs.readFile(filePath)));
+ipcMain.handle("workspace:delete", async (_event, root: string, relativePathValue: string) => {
+  const target = resolveInsideWorkspace(root, relativePathValue);
+  const stat = await fs.stat(target);
+  if (stat.isDirectory()) {
+    await fs.rm(target, { recursive: true, force: false });
+  } else {
+    await fs.unlink(target);
+  }
+  return relativePathValue;
+});
 ipcMain.handle("file:write", async (_event, filePath: string, content: string) => {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, content, "utf8");

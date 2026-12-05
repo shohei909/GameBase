@@ -1,0 +1,9 @@
+inputs:
+  - path: new-folder\検証用.gbparticle
+    hash: 070e45729fa2f837b2f47bc655663ab0df7f65f7b2f3c6150b1d8ad99b454c8b
+    lastWriteTime: 1796427905669.1096
+output:
+  path: out/new-folder/検証用.gbparticle.pb
+  hash: 373fc72a1dd9b15b7c4c9e1021ae68f7452f09b23469f263f2bd1bda78225592
+  lastWriteTime: 1796427905707.1091
+outputProgramVersion: 0.1.0

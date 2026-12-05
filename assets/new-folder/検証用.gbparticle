@@ -1,11 +1,10 @@
 formatVersion: "0.0"
 kind: particle
-uuid: 8c54260d-3136-4c2b-9b74-ac7be34231b8
-title: 新しい粒子
+uuid: 20b34b34-d062-422f-b1b0-6f6fefb27d30
 description: ""
 ai:
   initiallyAiGenerated: false
-  humanEdited: false
+  humanEdited: true
   aiEdited: false
   initialGeneration:
     model: ""
@@ -14,10 +13,27 @@ ai:
     model: ""
     prompt: ""
 data:
-  shape: circle
-  color: "#77d9ff"
-  alpha: 1
-  glow: 1.5
+  shape: triangle
+  imagePath: ""
+  orientation: "0"
+  glowColorMode: AHSV
+  glowColor:
+    mode: AHSV
+    a: 1
+    r: 0.37254901960784315
+    g: 0.3058823529411765
+    b: 0.49411764705882355
+    h: 0.6116071428571429
+    s: 0.7567567567567568
+    v: 0.5803921568627451
+  coreColorMode: ARGB
+  coreColor:
+    mode: ARGB
+    a: 1
+    r: 1
+    g: 1
+    b: 1
+  glow: 0
   size: 12
   trail:
     enabled: true
@@ -39,3 +55,4 @@ data:
       range: 0.15
       periodSeconds: 1.2
       easing: QuadOut
+  rotation: 1

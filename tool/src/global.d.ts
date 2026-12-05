@@ -10,10 +10,13 @@ interface Window {
     createWorkspacePart(root: string, relativeName: string, kind: string): Promise<string>;
     createWorkspaceFile(root: string, relativeName: string): Promise<string>;
     renameWorkspaceEntry(root: string, relativePath: string, newName: string): Promise<string>;
+    moveWorkspaceEntry(root: string, relativeSource: string, relativeDirectory: string): Promise<string>;
+    deleteWorkspaceEntry(root: string, relativePath: string): Promise<string>;
     listWorkspaceTree(root: string): Promise<Array<{ name: string; path: string; type: "file" | "directory"; children: Array<{ name: string; path: string; type: "file" | "directory"; children: unknown[] }> }>>;
     chooseOpenFile(): Promise<string | null>;
     chooseSaveFile(kind: string, suggestedName: string): Promise<string | null>;
     readText(filePath: string): Promise<string>;
+    readBinary(filePath: string): Promise<number[]>;
     writeText(filePath: string, content: string): Promise<void>;
     listFiles(root: string): Promise<string[]>;
     exportScenario(root: string, relativeOutputPath: string, content: Uint8Array, inputPaths: string[]): Promise<{ updated: boolean }>;

@@ -1,4 +1,3 @@
-import { encode } from "@msgpack/msgpack";
 import { parse, stringify } from "yaml";
 import * as THREE from "three";
 import {
@@ -7,8 +6,11 @@ import {
   PartKind,
   partDefinition,
   isPartDocument,
-  newDocument,
 } from "./model";
+import { fileDisplayName, kindByFilePath, partIconSvg } from "./ui-icons";
+import { particleColorAlpha, particleColorHex, particleColorRgb, particleColorCss } from "./particle-colors";
+import { askRenameName } from "./rename-dialog";
+import { encodeProtobufAsset } from "./protobuf";
 import "./style.css";
 
 type Snapshot = { document: PartDocument; filePath: string | null };
@@ -18,10 +20,11 @@ type GuideView = "front" | "top" | "side";
 type EditorTab = {
   id: string;
   title: string;
-  kind: PartKind | null;
+  kind: PartKind | "text" | "binary" | "image" | null;
   filePath: string | null;
   document: PartDocument | null;
   dirty: boolean;
+  unsupported?: { text: string; binary: boolean; image: boolean } | null;
 };
 type WorkspaceTreeNode = { name: string; path: string; type: "file" | "directory"; children: WorkspaceTreeNode[] };
 
@@ -34,6 +37,7 @@ let workspacePath: string | null = null;
 let workspaceFiles: string[] = [];
 let workspaceTree: WorkspaceTreeNode[] = [];
 let selectedWorkspaceEntry: string | null = null;
+let expandedDirectories = new Set<string>();
 let workspaceDocuments: Array<{ path: string; document: PartDocument }> = [];
 let workspaceReadErrors: string[] = [];
 let undoStack: Snapshot[] = [];
@@ -46,11 +50,26 @@ let guideView: GuideView = "front";
 let activeTabId: string | null = null;
 let editorTabs: EditorTab[] = [];
 let personalSaveTimer: number | undefined;
+let unsupportedEditor: { filePath: string; text: string; binary: boolean; image: boolean } | null = null;
+let unsupportedTextUndo: string[] = [];
+let unsupportedTextRedo: string[] = [];
+let particlePreviewFrame: number | undefined;
+let particleMotionAmount = 0;
 
 const esc = (value: unknown): string =>
   String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char] as string);
+function tabDisplayTitle(tab: EditorTab): string {
+  if (!tab.filePath) return tab.title;
+  const name = tab.filePath.split(/[\\\\/]/).pop() ?? tab.filePath;
+  const duplicates = editorTabs.filter((candidate) => {
+    if (!candidate.filePath) return false;
+    return (candidate.filePath.split(/[\\\\/]/).pop() ?? candidate.filePath).toLowerCase() === name.toLowerCase();
+  });
+  if (duplicates.length <= 1) return name;
+  return `${relativePath(tab.filePath).replace(/\\/g, "/")}`;
+}
 const snapshot = (): Snapshot | null =>
   documentState ? { document: structuredClone(documentState), filePath: currentPath } : null;
 
@@ -59,6 +78,21 @@ function showStatus(message: string, isError = false): void {
   if (!status) return;
   status.textContent = message;
   status.classList.toggle("error", isError);
+}
+
+function showJavaScriptError(error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  console.error(detail);
+  showStatus("エラーが発生しました（F12で確認）", true);
+  let banner = document.querySelector<HTMLElement>("#global-error-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "global-error-banner";
+    banner.className = "global-error-banner";
+    document.body.append(banner);
+  }
+  banner.textContent = "エラーが発生しました（F12で確認）";
+  banner.classList.add("visible");
 }
 
 function commitPendingEdit(): void {
@@ -112,6 +146,7 @@ function goHistory(direction: -1 | 1): void {
 
 function setDocument(document: PartDocument, filePath: string | null, addHistory = true): void {
   commitPendingEdit();
+  unsupportedEditor = null;
   documentState = document;
   currentPath = filePath;
   undoStack = [];
@@ -119,13 +154,13 @@ function setDocument(document: PartDocument, filePath: string | null, addHistory
   const existing = filePath ? editorTabs.find((tab) => tab.filePath === filePath) : null;
   if (existing) {
     existing.document = structuredClone(document);
-    existing.title = document.title;
+    existing.title = fileDisplayName(filePath);
     existing.kind = document.kind;
     existing.dirty = false;
     activeTabId = existing.id;
   } else {
     const id = crypto.randomUUID();
-    editorTabs.push({ id, title: document.title, kind: document.kind, filePath, document: structuredClone(document), dirty: false });
+    editorTabs.push({ id, title: fileDisplayName(filePath), kind: document.kind, filePath, document: structuredClone(document), dirty: false });
     activeTabId = id;
   }
   if (addHistory) pushNavigation();
@@ -133,18 +168,14 @@ function setDocument(document: PartDocument, filePath: string | null, addHistory
   render();
 }
 
-function createPart(kind: PartKind): void {
-  setDocument(newDocument(kind), null);
-}
-
 function syncActiveTab(): void {
   if (!activeTabId) return;
   const tab = editorTabs.find((item) => item.id === activeTabId);
   if (!tab) return;
   tab.document = documentState ? structuredClone(documentState) : null;
-  tab.title = documentState?.title ?? "ホーム";
+  tab.title = fileDisplayName(currentPath);
   tab.filePath = currentPath;
-  tab.kind = documentState?.kind ?? null;
+  tab.kind = documentState?.kind ?? tab.kind;
   document.querySelectorAll<HTMLElement>("[data-tab-id]").forEach((element) => {
     element.classList.toggle("active", element.dataset.tabId === activeTabId);
   });
@@ -152,7 +183,7 @@ function syncActiveTab(): void {
     element.classList.toggle("visible", tab.dirty);
   });
   const titleElement = document.querySelector<HTMLElement>(`[data-tab-title="${activeTabId}"]`);
-  if (titleElement) titleElement.textContent = tab.title;
+  if (titleElement) titleElement.textContent = tabDisplayTitle(tab);
 }
 
 function activateTab(tabId: string, addHistory = true): void {
@@ -162,6 +193,16 @@ function activateTab(tabId: string, addHistory = true): void {
   activeTabId = tabId;
   documentState = tab.document ? structuredClone(tab.document) : null;
   currentPath = tab.filePath;
+  unsupportedEditor = tab.unsupported && tab.filePath
+    ? { filePath: tab.filePath, text: tab.unsupported.text, binary: tab.unsupported.binary, image: tab.unsupported.image }
+    : null;
+  if (unsupportedEditor && !unsupportedEditor.binary && !unsupportedEditor.image) {
+    unsupportedTextUndo = [unsupportedEditor.text];
+    unsupportedTextRedo = [];
+  } else {
+    unsupportedTextUndo = [];
+    unsupportedTextRedo = [];
+  }
   undoStack = [];
   redoStack = [];
   if (addHistory) pushNavigation();
@@ -175,6 +216,7 @@ function closeTab(tabId: string): void {
   editorTabs.splice(index, 1);
   schedulePersonalWorkspaceSave();
   if (activeTabId === tabId) {
+    unsupportedEditor = null;
     const next = editorTabs[Math.min(index, editorTabs.length - 1)];
     if (next) activateTab(next.id, false);
     else {
@@ -204,11 +246,106 @@ function relativePath(filePath: string): string {
 }
 
 async function loadFile(filePath: string): Promise<void> {
+  let text: string | null = null;
   try {
-    const parsed: unknown = parse(await window.gamebase.readText(filePath));
+    const lower = filePath.toLowerCase();
+    const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico"];
+    if (imageExtensions.some((extension) => lower.endsWith(extension))) {
+      const bytes = await window.gamebase.readBinary(filePath);
+      const binary = bytes.map((byte) => String.fromCharCode(byte)).join("");
+      const base64 = btoa(binary);
+      const mime = lower.endsWith(".svg") ? "image/svg+xml"
+        : lower.endsWith(".png") ? "image/png"
+        : lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
+        : lower.endsWith(".gif") ? "image/gif"
+        : lower.endsWith(".webp") ? "image/webp"
+        : lower.endsWith(".bmp") ? "image/bmp"
+        : "image/x-icon";
+      unsupportedEditor = { filePath, text: `data:${mime};base64,${base64}`, binary: false, image: true };
+      documentState = null;
+      currentPath = filePath;
+      const existing = editorTabs.find((tab) => tab.filePath === filePath);
+      if (existing) {
+        existing.unsupported = { text: unsupportedEditor.text, binary: false, image: true };
+        existing.kind = "image";
+        activeTabId = existing.id;
+      } else {
+        const id = crypto.randomUUID();
+        editorTabs.push({ id, title: fileDisplayName(filePath), kind: "image", filePath, document: null, dirty: false, unsupported: { text: unsupportedEditor.text, binary: false, image: true } });
+        activeTabId = id;
+      }
+      pushNavigation();
+      render();
+      showStatus(`画像ファイル · ${relativePath(filePath)}`);
+      await refreshWorkspace();
+      return;
+    }
+    text = await window.gamebase.readText(filePath);
+    const hasBinaryMarker = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text);
+    if (hasBinaryMarker) {
+      const bytes = await window.gamebase.readBinary(filePath);
+      unsupportedEditor = { filePath, text: bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" "), binary: true, image: false };
+      documentState = null;
+      currentPath = filePath;
+      unsupportedTextUndo = [];
+      unsupportedTextRedo = [];
+      const existing = editorTabs.find((tab) => tab.filePath === filePath);
+      if (existing) {
+        existing.unsupported = { text: unsupportedEditor.text, binary: true, image: false };
+        existing.kind = "binary";
+        activeTabId = existing.id;
+      } else {
+        const id = crypto.randomUUID();
+        editorTabs.push({ id, title: fileDisplayName(filePath), kind: "binary", filePath, document: null, dirty: false, unsupported: { text: unsupportedEditor.text, binary: true, image: false } });
+        activeTabId = id;
+      }
+      pushNavigation();
+      render();
+      showStatus(`バイナリファイル · ${relativePath(filePath)}（編集不可）`);
+      await refreshWorkspace();
+      return;
+    }
+    const parsed: unknown = parse(text);
+    unsupportedEditor = null;
     if (!isPartDocument(parsed)) throw new Error("GameBaseパーツの形式ではないか、未対応のフォーマットです。");
     setDocument(parsed, filePath);
     showStatus(`読込済み · ${relativePath(filePath)}`);
+    await refreshWorkspace();
+  } catch (error) {
+    if (text !== null) {
+      unsupportedEditor = { filePath, text, binary: false, image: false };
+      documentState = null;
+      currentPath = filePath;
+      unsupportedTextUndo = [text];
+      unsupportedTextRedo = [];
+      const existing = editorTabs.find((tab) => tab.filePath === filePath);
+      if (existing) {
+        existing.unsupported = { text, binary: false, image: false };
+        existing.kind = "text";
+        activeTabId = existing.id;
+      } else {
+        const id = crypto.randomUUID();
+        editorTabs.push({ id, title: fileDisplayName(filePath), kind: "text", filePath, document: null, dirty: false, unsupported: { text, binary: false, image: false } });
+        activeTabId = id;
+      }
+      pushNavigation();
+      render();
+      showStatus(`テキストファイル · ${relativePath(filePath)}（テキストエディター）`);
+      void refreshWorkspace();
+      return;
+    }
+    showStatus(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+async function saveUnsupportedText(): Promise<void> {
+  if (!unsupportedEditor || unsupportedEditor.binary) return;
+  try {
+    await window.gamebase.writeText(unsupportedEditor.filePath, unsupportedEditor.text);
+    const tab = editorTabs.find((item) => item.id === activeTabId);
+    if (tab?.unsupported) tab.unsupported.text = unsupportedEditor.text;
+    if (tab) tab.dirty = false;
+    showStatus(`保存済み · ${relativePath(unsupportedEditor.filePath)}`);
     await refreshWorkspace();
   } catch (error) {
     showStatus(error instanceof Error ? error.message : String(error), true);
@@ -221,7 +358,7 @@ async function saveFile(): Promise<boolean> {
   try {
     let targetPath = currentPath;
     if (!targetPath) {
-      targetPath = await window.gamebase.chooseSaveFile(documentState.kind, safeFilename(documentState.title));
+      targetPath = await window.gamebase.chooseSaveFile(documentState.kind, safeFilename(fileDisplayName(currentPath)));
       if (!targetPath) return false;
     }
     documentState.ai.humanEdited = true;
@@ -243,10 +380,22 @@ async function saveFile(): Promise<boolean> {
 }
 
 function safeFilename(title: string): string {
-  return title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "-") || "untitled";
+  return title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "-") || "新しいファイル";
 }
 
 function undo(): void {
+  if (unsupportedEditor && !unsupportedEditor.binary && !unsupportedEditor.image) {
+    if (unsupportedTextUndo.length <= 1) return;
+    unsupportedTextRedo.push(unsupportedTextUndo.pop()!);
+    const previous = unsupportedTextUndo[unsupportedTextUndo.length - 1]!;
+    unsupportedEditor.text = previous;
+    const tab = editorTabs.find((item) => item.id === activeTabId);
+    if (tab?.unsupported) tab.unsupported.text = previous;
+    if (tab) tab.dirty = true;
+    render();
+    showStatus("変更を取り消しました");
+    return;
+  }
   commitPendingEdit();
   const previous = undoStack.pop();
   if (!previous || !documentState) return;
@@ -260,6 +409,18 @@ function undo(): void {
 }
 
 function redo(): void {
+  if (unsupportedEditor && !unsupportedEditor.binary && !unsupportedEditor.image) {
+    const next = unsupportedTextRedo.pop();
+    if (next === undefined) return;
+    unsupportedTextUndo.push(next);
+    unsupportedEditor.text = next;
+    const tab = editorTabs.find((item) => item.id === activeTabId);
+    if (tab?.unsupported) tab.unsupported.text = next;
+    if (tab) tab.dirty = true;
+    render();
+    showStatus("変更をやり直しました");
+    return;
+  }
   commitPendingEdit();
   const next = redoStack.pop();
   if (!next || !documentState) return;
@@ -274,6 +435,32 @@ function redo(): void {
 
 function displayField(key: string, label: string, type: string, value: unknown, options?: readonly string[], min?: number, max?: number, step?: number): string {
   const id = `field-${key}`;
+  if (key === "imagePath" && documentState?.data.shape !== "image") return "";
+  if (key === "orientation" && documentState?.data.shape === "circle") return "";
+  if (type === "particle-color") {
+    const color = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const modeKey = key === "glowColor" ? "glowColorMode" : "coreColorMode";
+    const mode = documentState?.data[modeKey] === "AHSV" ? "AHSV" : "ARGB";
+    const a = Number(color.a ?? 1);
+    const first = mode === "ARGB" ? Number(color.r ?? 1) : Number(color.h ?? 0.61);
+    const second = mode === "ARGB" ? Number(color.g ?? 1) : Number(color.s ?? 1);
+    const third = mode === "ARGB" ? Number(color.b ?? 1) : Number(color.v ?? 1);
+    const names = mode === "ARGB" ? ["R", "G", "B"] : ["H", "S", "V"];
+    const firstMax = mode === "ARGB" ? 1 : 1;
+    const secondMax = 1;
+    const thirdMax = 1;
+    return `<div class="field json-field particle-color-field" data-particle-color="${esc(key)}">
+      <span>${esc(label)}</span>
+      <div class="particle-color-grid">
+        <label>形式<select data-color-mode-key="${esc(key)}"><option value="ARGB" ${mode === "ARGB" ? "selected" : ""}>ARGB</option><option value="AHSV" ${mode === "AHSV" ? "selected" : ""}>AHSV</option></select></label>
+        <label>A<input data-color-key="${esc(key)}" data-color-field="a" type="number" min="0" max="1" step="0.01" value="${a.toFixed(2)}"></label>
+        <label>${names[0]}<input data-color-key="${esc(key)}" data-color-field="${mode === "ARGB" ? "r" : "h"}" type="number" min="0" max="${firstMax}" step="0.01" value="${first.toFixed(2)}"></label>
+        <label>${names[1]}<input data-color-key="${esc(key)}" data-color-field="${mode === "ARGB" ? "g" : "s"}" type="number" min="0" max="${secondMax}" step="0.01" value="${second.toFixed(2)}"></label>
+        <label>${names[2]}<input data-color-key="${esc(key)}" data-color-field="${mode === "ARGB" ? "b" : "v"}" type="number" min="0" max="${thirdMax}" step="0.01" value="${third.toFixed(2)}"></label>
+        <label class="particle-picker-label">色<input data-color-picker="${esc(key)}" type="color" value="${particleColorHex(value)}"></label>
+      </div>
+    </div>`;
+  }
   if (type === "points") {
     const points = Array.isArray(value) ? value as Point3[] : [];
     const header = `<div class="spreadsheet-corner"></div><div class="spreadsheet-column">X</div><div class="spreadsheet-column">Y</div><div class="spreadsheet-column">Z</div><div class="spreadsheet-action"></div>`;
@@ -283,7 +470,7 @@ function displayField(key: string, label: string, type: string, value: unknown, 
         ${(["x", "y", "z"] as const).map((axis) => `<input aria-label="制御点${index + 1} ${axis.toUpperCase()} ${point[axis]}" data-point-index="${index}" data-point-axis="${axis}" type="number" min="-1" max="1" step="0.01" value="${esc(point[axis])}">`).join("")}
         <button class="point-remove" data-point-remove="${index}" title="この制御点を削除" ${points.length <= 2 ? "disabled" : ""}>×</button>
       </div>`).join("");
-    return `<div class="field json-field points-field"><span>${esc(label)}</span><div class="spreadsheet-grid"><div class="spreadsheet-header">${header}</div><div class="point-list">${rows}</div></div><button id="point-add" class="text-button point-add">＋ 制御点を追加</button><button id="point-fill-handle" class="fill-handle" title="右下ドラッグで最終行をリピート">●</button><small>各セルは -1 ～ 1。右下の●を下へドラッグすると最終行をリピートできます。</small></div>`;
+    return `<div class="field json-field points-field"><span>${esc(label)}</span><div class="spreadsheet-grid"><div class="spreadsheet-header">${header}</div><div class="point-list">${rows}</div></div><button id="point-add" class="text-button point-add">＋ 制御点を追加</button></div>`;
   }
   if (type === "bezier") {
     const points = Array.isArray(value) ? value as Array<{ x: number; y: number }> : [];
@@ -298,23 +485,6 @@ function displayField(key: string, label: string, type: string, value: unknown, 
   if (key === "positionOffset" || key === "initialOffset") {
     const obj = value && typeof value === "object" ? value as Record<string, number> : {};
     return `<div class="field json-field"><span>${esc(label)}</span><div class="vector-grid">${(["x", "y", "z"] as const).map((axis) => `<label>${axis.toUpperCase()}<input data-vector-key="${key}" data-vector-axis="${axis}" type="number" step="0.01" value="${esc(obj[axis] ?? 0)}"></label>`).join("")}</div></div>`;
-  }
-  if (key === "trail") {
-    const obj = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    return `<div class="field json-field"><span>${esc(label)}</span><div class="compact-grid"><label><input data-trail-key="enabled" type="checkbox" ${obj.enabled ? "checked" : ""}> 軌跡を有効化</label><label>長さ<input data-trail-key="length" type="number" min="0" max="1" step="0.01" value="${esc(obj.length ?? 0)}"></label><label>フェード<input data-trail-key="fade" type="number" min="0" max="1" step="0.01" value="${esc(obj.fade ?? 0)}"></label></div></div>`;
-  }
-  if (key === "randomOffsets") {
-    const obj = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    const rows = Object.entries(obj).map(([property, setting]) => {
-      const item = setting && typeof setting === "object" ? setting as Record<string, unknown> : {};
-      return `<div class="spreadsheet-row two-column"><span>${esc(property)}</span><input data-random-property="${esc(property)}" data-random-field="range" type="number" min="0" step="0.01" value="${esc(item.range ?? 0)}"><input data-random-property="${esc(property)}" data-random-field="distributionEasing" type="text" value="${esc(item.distributionEasing ?? "")}" placeholder="イージング"></div>`;
-    }).join("");
-    return `<div class="field json-field"><span>${esc(label)}</span><div class="spreadsheet-grid human-grid"><div class="spreadsheet-header"><div class="spreadsheet-column">項目</div><div class="spreadsheet-column">範囲 ±R</div><div class="spreadsheet-column">分布イージング</div></div>${rows}</div></div>`;
-  }
-  if (key === "oscillations") {
-    const items = Array.isArray(value) ? value as Array<Record<string, unknown>> : [];
-    const rows = items.map((item, index) => `<div class="spreadsheet-row four-column"><input data-oscillation-index="${index}" data-oscillation-field="property" type="text" value="${esc(item.property ?? "")}" placeholder="項目"><input data-oscillation-index="${index}" data-oscillation-field="range" type="number" min="0" step="0.01" value="${esc(item.range ?? 0)}"><input data-oscillation-index="${index}" data-oscillation-field="periodSeconds" type="number" min="0" step="0.01" value="${esc(item.periodSeconds ?? 1)}"><input data-oscillation-index="${index}" data-oscillation-field="easing" type="text" value="${esc(item.easing ?? "QuadOut")}"></div>`).join("");
-    return `<div class="field json-field"><span>${esc(label)}</span><div class="spreadsheet-grid human-grid"><div class="spreadsheet-header four-column"><div class="spreadsheet-column">項目</div><div class="spreadsheet-column">範囲 ±R</div><div class="spreadsheet-column">周期秒</div><div class="spreadsheet-column">イージング</div></div>${rows}</div></div>`;
   }
   if (key === "velocity" || key === "acceleration") {
     const obj = value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -366,11 +536,13 @@ function renderMetadata(document: PartDocument): string {
   return `
     <section class="section">
       <div class="section-heading"><span>基本情報</span><span class="badge">v${esc(document.formatVersion)}</span></div>
-      <label class="field"><span>タイトル</span><input id="meta-title" type="text" value="${esc(document.title)}"></label>
-      <label class="field"><span>説明</span><textarea id="meta-description" rows="2">${esc(document.description)}</textarea></label>
+      <label class="field"><span>コメント</span><textarea id="meta-description" rows="2">${esc(document.description)}</textarea></label>
       <div class="uuid-row"><span>UUID</span><code>${esc(document.uuid)}</code><span class="readonly">変更不可</span></div>
-    </section>
-    <details class="section ai-section">
+    </section>`;
+}
+
+function renderAiMetadata(document: PartDocument): string {
+  return `<details class="section ai-section">
       <summary>AI生成メタデータ</summary>
       <div class="checkbox-stack">
         <label><input id="ai-initial" type="checkbox" ${document.ai.initiallyAiGenerated ? "checked" : ""}> 初回生成はAI</label>
@@ -385,30 +557,76 @@ function renderMetadata(document: PartDocument): string {
 }
 
 function renderEditor(): string {
+  if (unsupportedEditor) {
+    if (unsupportedEditor.image) {
+      return `
+        <div class="unsupported-editor image-editor">
+          <div class="editor-heading"><div><div class="eyebrow">画像ファイル</div><h1>${esc(fileDisplayName(unsupportedEditor.filePath))}</h1></div></div>
+          <div class="image-preview"><img src="${esc(unsupportedEditor.text)}" alt="${esc(fileDisplayName(unsupportedEditor.filePath))}"></div>
+        </div>`;
+    }
+    return `
+      <div class="unsupported-editor">
+        <div class="editor-heading">
+          <div><div class="eyebrow">${unsupportedEditor.binary ? "バイナリファイル" : "テキストファイル"}</div><h1>${esc(fileDisplayName(unsupportedEditor.filePath))}</h1></div>
+          ${unsupportedEditor.binary ? "" : '<button id="save-unsupported-button" class="primary">保存</button>'}
+        </div>
+        ${unsupportedEditor.binary
+          ? `<textarea class="binary-editor" readonly spellcheck="false">${esc(unsupportedEditor.text)}</textarea>`
+          : `<textarea id="unsupported-text-editor" class="text-editor" spellcheck="false">${esc(unsupportedEditor.text)}</textarea>`}
+      </div>`;
+  }
   if (!documentState) {
     return `<section class="empty-state"><div class="empty-mark">✦</div><h2>パーティクル制作を始めましょう</h2><p>左のパーツから作成するか、既存ファイルを開いてください。</p><div class="drop-hint">パーツファイルをここへドラッグ＆ドロップ</div></section>`;
   }
   const definition = partDefinition(documentState.kind);
-  const fields = definition.fields.map((field) => displayField(
+  let fields = definition.fields.map((field) => displayField(
     field.key, field.label, field.type, documentState!.data[field.key],
     "options" in field ? field.options : undefined,
     "min" in field ? field.min : undefined,
     "max" in field ? field.max : undefined,
     "step" in field ? field.step : undefined,
   )).join("");
+  if (documentState.kind === "particle") {
+    fields = definition.fields
+      .filter((field) => !["shape", "imagePath", "orientation", "rotation"].includes(field.key))
+      .map((field) => displayField(
+        field.key, field.label, field.type, documentState!.data[field.key],
+        "options" in field ? field.options : undefined,
+        "min" in field ? field.min : undefined,
+        "max" in field ? field.max : undefined,
+        "step" in field ? field.step : undefined,
+      )).join("");
+    const shape = documentState.data.shape === "triangle" || documentState.data.shape === "image"
+      ? documentState.data.shape
+      : "circle";
+    const imagePath = typeof documentState.data.imagePath === "string" ? documentState.data.imagePath : "";
+    const orientation = Number(documentState.data.orientation ?? 0);
+    const rotation = Number(documentState.data.rotation ?? 0);
+    const shapeRow = `
+      <div class="particle-shape-row">
+        <label>形状<select id="particle-shape-select" data-field="shape"><option value="circle" ${shape === "circle" ? "selected" : ""}>circle</option><option value="triangle" ${shape === "triangle" ? "selected" : ""}>triangle</option><option value="image" ${shape === "image" ? "selected" : ""}>画像指定</option></select></label>
+        <label>回転（正面）<input id="particle-rotation" data-field="rotation" type="number" min="0" max="1" step="0.01" value="${rotation.toFixed(2)}"></label>
+        ${shape === "image" ? `<label>画像パス<input id="particle-image-path" data-field="imagePath" type="text" value="${esc(imagePath)}" placeholder="images/example.png"></label>` : ""}
+        ${shape !== "circle" ? `<label>向き <span>カメラ 0 / ランダム 1</span><input id="particle-orientation" data-field="orientation" type="range" min="0" max="1" step="0.01" value="${orientation}"><output>${orientation.toFixed(2)}</output></label>` : ""}
+      </div>`;
+    fields = `${shapeRow}${fields}`;
+  }
   return `
-    <div class="editor-heading">
-      <div><div class="eyebrow">${esc(definition.label)}</div><h1>${esc(documentState.title)}</h1></div>
-      <button id="save-button" class="primary" title="現在のパーツを保存 (Ctrl+S)">保存 <kbd>Ctrl S</kbd></button>
+    <div class="part-header-row">
+      <div class="part-name-description"><h1>${esc(definition.label)}</h1><p class="part-description">${esc(definition.description)}</p></div>
     </div>
-    <p class="part-description">${esc(definition.description)}</p>
+    <div class="file-action-row">
+      <h1 class="file-name-heading">${esc(fileDisplayName(currentPath))}</h1>
+      <button id="save-button" class="primary" title="現在のパーツを保存 (Ctrl+S)">保存 <kbd>Ctrl S</kbd></button>
+      <button id="export-button" class="primary" title="ワークスペースの out ディレクトリへProtobufを出力">Protobufを出力</button>
+    </div>
     ${renderMetadata(documentState)}
     <section class="section">
-      <div class="section-heading"><span>パーツ設定</span><span class="subtle">数値は浮動小数点で保存</span></div>
       <div class="field-grid">${fields}</div>
     </section>
-    <button id="export-button" class="export-button" title="ワークスペースの out ディレクトリへMessagePackを出力">MessagePackを出力</button>
     ${renderReferenceWarnings()}
+    ${renderAiMetadata(documentState)}
   `;
 }
 
@@ -444,13 +662,25 @@ function renderReferenceWarnings(): string {
 }
 
 function renderSidebar(): string {
-  const renderTree = (nodes: WorkspaceTreeNode[], depth = 0): string => nodes.map((node) => `
-    <div class="tree-node" style="--tree-depth:${depth}">
-      <button class="tree-entry ${selectedWorkspaceEntry === node.path ? "selected" : ""}" data-tree-path="${esc(node.path)}" data-tree-type="${node.type}" title="${esc(node.path)}">
-        <span class="tree-icon">${node.type === "directory" ? "▾" : "◇"}</span><span class="tree-name">${esc(node.name)}</span>
-      </button>
-      ${node.type === "directory" && node.children.length ? `<div class="tree-children">${renderTree(node.children, depth + 1)}</div>` : ""}
-    </div>`).join("");
+  const renderTree = (nodes: WorkspaceTreeNode[], depth = 0): string => nodes.map((node) => {
+    const expanded = expandedDirectories.has(node.path);
+    const openAbsolute = currentPath && workspacePath
+      ? `${workspacePath}\\${node.path.replace(/\//g, "\\")}`
+      : null;
+    const isOpen = node.type === "file" && openAbsolute?.toLowerCase() === currentPath?.toLowerCase();
+    const icon = node.type === "directory"
+      ? (expanded
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v9H3z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m9 12 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v9H3z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m12 10 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>')
+      : partIconSvg(kindByFilePath(node.path));
+    return `
+      <div class="tree-node" style="--tree-depth:${depth}">
+        <button class="tree-entry ${selectedWorkspaceEntry === node.path ? "selected" : ""} ${isOpen ? "open-file" : ""}" draggable="true" data-tree-path="${esc(node.path)}" data-tree-type="${node.type}" title="${esc(node.path)}">
+          <span class="tree-icon">${icon}</span><span class="tree-name">${esc(node.name)}</span>
+        </button>
+        ${node.type === "directory" && expanded && node.children.length ? `<div class="tree-children">${renderTree(node.children, depth + 1)}</div>` : ""}
+      </div>`;
+  }).join("");
   const tree = workspaceTree.length
     ? renderTree(workspaceTree)
     : `<div class="muted sidebar-empty">${workspacePath ? "表示できるファイル・フォルダーはありません" : "ワークスペース未選択"}</div>`;
@@ -461,25 +691,32 @@ function renderSidebar(): string {
         <div class="workspace-heading"><div><div class="nav-label">ワークスペース</div><div class="workspace-name" title="${esc(workspacePath ?? "")}">${esc(workspacePath ? workspacePath.split(/[\\\\/]/).filter(Boolean).pop() : "未選択")}</div></div><div class="workspace-heading-actions"><button id="workspace-add" class="icon-button" title="ファイルまたはフォルダーを作成">＋</button><button id="workspace-button" class="icon-button" title="ワークスペースを開く">⌂</button></div></div>
         <div class="file-list workspace-tree">${tree}</div>
       </div>
-      <div class="sidebar-bottom"><button id="open-button" class="secondary wide" title="パーツファイルを開く (Ctrl+O)">ファイルを開く</button><button id="keymap-button" class="text-button">キーボードショートカット</button></div>
+      <div class="sidebar-bottom"><button id="keymap-button" class="text-button">キーボードショートカット</button></div>
     </aside>`;
 }
 
 function renderPreview(): string {
+  if (unsupportedEditor) return "";
   const name = documentState ? partDefinition(documentState.kind).label : "プレビュー";
-  const views = documentState?.kind === "particle-guide-line"
-    ? `<div class="preview-views">${(["front", "top", "side"] as const).map((view) => `<button data-guide-view="${view}" class="${guideView === view ? "selected" : ""}">${view[0]!.toUpperCase()}${view.slice(1)}</button>`).join("")}</div>`
-    : "";
+  const icon = partIconSvg(documentState?.kind ?? null);
+  const views = documentState?.kind === "particle"
+      ? `<div class="preview-views"><label class="particle-motion-slider"><span>移動プレビュー</span><input id="particle-motion-slider" type="range" min="0" max="1" step="0.01" value="${particleMotionAmount.toFixed(2)}"><output id="particle-motion-output">${particleMotionAmount.toFixed(2)}</output></label></div>`
+      : "";
   const canvases = documentState?.kind === "particle-guide-line"
     ? `<div class="guide-three-view"><div><span>前面</span><canvas id="guide-canvas-front" width="260" height="220"></canvas></div><div><span>上面</span><canvas id="guide-canvas-top" width="260" height="220"></canvas></div><div><span>側面</span><canvas id="guide-canvas-side" width="260" height="220"></canvas></div></div>`
+    : documentState?.kind === "particle"
+      ? `<div class="particle-preview-layout">
+          <div class="particle-preview-grid">${Array.from({ length: 9 }, (_, index) => `<canvas id="particle-sub-canvas-${index}" width="150" height="120" title="ランダム確認 ${index + 1}"></canvas>`).join("")}</div>
+          <div class="particle-preview-main"><span>メイン（ランダム要素固定）</span><canvas id="preview-canvas" width="520" height="420"></canvas></div>
+        </div>`
     : `<div class="canvas-wrap three-wrap"><canvas id="preview-canvas" width="520" height="420"></canvas></div>`;
-  return `<aside class="preview-panel"><div class="preview-heading"><div><div class="eyebrow">LIVE PREVIEW</div><h2>${esc(name)}</h2></div><span class="live-dot">●</span></div>${canvases}<div class="preview-caption">${documentState ? "設定の変更をプレビューに反映します" : "パーツを選択するとプレビューを表示します"}</div>${views}</aside>`;
+  return `<aside class="preview-panel"><div class="preview-heading"><div class="preview-title"><span class="preview-kind-icon">${icon}</span><div><div class="eyebrow">LIVE PREVIEW</div><h2>${esc(name)}</h2></div></div><span class="live-dot">●</span></div>${canvases}<div class="preview-caption">${documentState ? "設定の変更をプレビューに反映します" : "パーツを選択するとプレビューを表示します"}</div>${views}</aside>`;
 }
 
 function renderTabs(): string {
   const tabs = editorTabs.map((tab) => `
-    <button class="editor-tab ${tab.id === activeTabId ? "active" : ""}" data-tab-id="${tab.id}" title="${esc(tab.title)}">
-      <span class="tab-dirty ${tab.dirty ? "visible" : ""}" title="未保存の変更">●</span><span data-tab-title="${tab.id}">${esc(tab.title)}</span><span class="tab-close" data-close-tab="${tab.id}" title="タブを閉じる">×</span>
+    <button class="editor-tab ${tab.id === activeTabId ? "active" : ""}" data-tab-id="${tab.id}" title="${esc(tabDisplayTitle(tab))}">
+      <span class="tab-part-icon">${partIconSvg(tab.kind)}</span><span class="tab-dirty ${tab.dirty ? "visible" : ""}" title="未保存の変更">●</span><span data-tab-title="${tab.id}">${esc(tabDisplayTitle(tab))}</span><span class="tab-close" data-close-tab="${tab.id}" title="タブを閉じる">×</span>
     </button>`).join("");
   return `<div class="tab-bar">${tabs}</div>`;
 }
@@ -506,7 +743,7 @@ function render(): void {
     <main class="main-area">
       <header class="topbar"><div class="breadcrumbs"><button id="page-back" title="前のタブ履歴 (Alt+←)">‹</button><button id="page-forward" title="次のタブ履歴 (Alt+→)">›</button><span>ツール</span><b>/</b><span>${definition ? esc(definition.label) : "ホーム"}</span></div><div class="topbar-right"><span id="status" role="status">準備完了</span><button id="undo-button" class="icon-button" title="元に戻す (Ctrl+Z)">↶</button><button id="redo-button" class="icon-button" title="やり直す (Ctrl+Y)">↷</button></div></header>
       ${renderTabs()}
-      <div class="workspace-layout"><section class="editor-panel">${renderEditor()}</section>${renderPreview()}</div>
+      <div class="workspace-layout ${unsupportedEditor ? "no-preview" : ""}"><section class="editor-panel">${renderEditor()}</section>${renderPreview()}</div>
     </main>`;
   bindEvents();
   updateHistoryButtons();
@@ -516,17 +753,39 @@ function render(): void {
 function renderHeader(): void {
   const title = document.querySelector("h1");
   if (title && documentState) {
-    title.textContent = documentState.title;
+    title.textContent = fileDisplayName(currentPath);
     syncActiveTab();
   }
 }
 
 function bindEvents(): void {
+  document.querySelector("#save-unsupported-button")?.addEventListener("click", () => void saveUnsupportedText());
+  document.querySelector("#unsupported-text-editor")?.addEventListener("input", (event) => {
+    if (!unsupportedEditor) return;
+    const next = (event.currentTarget as HTMLTextAreaElement).value;
+    if (next === unsupportedEditor.text) return;
+    unsupportedTextUndo.push(unsupportedEditor.text);
+    if (unsupportedTextUndo.length > 100) unsupportedTextUndo.shift();
+    unsupportedTextRedo = [];
+    unsupportedEditor.text = next;
+    const tab = editorTabs.find((item) => item.id === activeTabId);
+    if (tab?.unsupported) tab.unsupported.text = next;
+    if (tab) tab.dirty = true;
+    syncActiveTab();
+  });
   document.querySelector("#logo-home")?.addEventListener("click", openHomeTab);
   document.querySelector(".workspace-tree")?.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     selectedWorkspaceEntry = null;
     showWorkspaceContextMenu(event as MouseEvent);
+  });
+  document.querySelector(".workspace-tree")?.addEventListener("dragover", (event) => event.preventDefault());
+  document.querySelector(".workspace-tree")?.addEventListener("drop", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-tree-type=\"directory\"]")) return;
+    event.preventDefault();
+    const source = (event as DragEvent).dataTransfer?.getData("application/x-gamebase-workspace-entry");
+    if (source) void moveWorkspaceEntry(source, "");
   });
   document.querySelectorAll<HTMLButtonElement>("[data-tab-id]").forEach((button) => {
     button.addEventListener("click", (event) => {
@@ -552,9 +811,33 @@ function bindEvents(): void {
     });
   });
   document.querySelectorAll<HTMLButtonElement>("[data-tree-path]").forEach((button) => {
+    button.addEventListener("dragstart", (event) => {
+      const dragEvent = event as DragEvent;
+      dragEvent.dataTransfer?.setData("application/x-gamebase-workspace-entry", button.dataset.treePath!);
+      if (dragEvent.dataTransfer) dragEvent.dataTransfer.effectAllowed = "move";
+    });
+    button.addEventListener("dragover", (event) => {
+      if (button.dataset.treeType !== "directory") return;
+      event.preventDefault();
+      button.classList.add("drop-target");
+    });
+    button.addEventListener("dragleave", () => button.classList.remove("drop-target"));
+    button.addEventListener("drop", (event) => {
+      if (button.dataset.treeType !== "directory") return;
+      event.preventDefault();
+      event.stopPropagation();
+      button.classList.remove("drop-target");
+      const source = (event as DragEvent).dataTransfer?.getData("application/x-gamebase-workspace-entry");
+      if (source) void moveWorkspaceEntry(source, button.dataset.treePath!);
+    });
     button.addEventListener("click", () => {
       selectedWorkspaceEntry = button.dataset.treePath!;
       document.querySelectorAll("[data-tree-path]").forEach((entry) => entry.classList.toggle("selected", entry === button));
+      if (button.dataset.treeType === "directory") {
+        if (expandedDirectories.has(selectedWorkspaceEntry)) expandedDirectories.delete(selectedWorkspaceEntry);
+        else expandedDirectories.add(selectedWorkspaceEntry);
+        render();
+      }
     });
     button.addEventListener("dblclick", () => {
       if (button.dataset.treeType !== "file") return;
@@ -572,7 +855,6 @@ function bindEvents(): void {
   document.querySelector("#workspace-add")?.addEventListener("click", (event) => {
     showWorkspaceContextMenu(event as MouseEvent);
   });
-  document.querySelector("#open-button")?.addEventListener("click", () => void openDialog());
   document.querySelector("#save-button")?.addEventListener("click", () => void saveFile());
   document.querySelector("#undo-button")?.addEventListener("click", undo);
   document.querySelector("#redo-button")?.addEventListener("click", redo);
@@ -585,15 +867,15 @@ function bindEvents(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-point-remove]").forEach((button) => {
     button.addEventListener("click", () => removeGuidePoint(Number(button.dataset.pointRemove)));
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-guide-view]").forEach((button) => {
-    button.addEventListener("click", () => {
-      guideView = button.dataset.guideView as GuideView;
-      document.querySelectorAll("[data-guide-view]").forEach((tab) => tab.classList.toggle("selected", tab === button));
-      drawPreview();
-    });
-    document.querySelectorAll<HTMLButtonElement>("[data-ref-resolve]").forEach((button) => {
-      button.addEventListener("click", () => resolveReference(Number(button.dataset.refResolve)));
-    });
+  document.querySelector<HTMLInputElement>("#particle-motion-slider")?.addEventListener("input", (event) => {
+    const value = Number((event.currentTarget as HTMLInputElement).value);
+    particleMotionAmount = Math.max(0, Math.min(1, value));
+    const output = document.querySelector<HTMLOutputElement>("#particle-motion-output");
+    if (output) output.value = value.toFixed(2);
+    schedulePersonalWorkspaceSave();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-ref-resolve]").forEach((button) => {
+    button.addEventListener("click", () => resolveReference(Number(button.dataset.refResolve)));
   });
   bindFieldEvents();
   bindMetadataEvents();
@@ -625,6 +907,109 @@ function bindFieldEvents(): void {
     };
     control.addEventListener("input", update);
     control.addEventListener("change", update);
+  });
+  document.querySelectorAll<HTMLSelectElement>('[data-field="shape"], [data-field="glowColorMode"], [data-field="coreColorMode"]').forEach((control) => {
+    control.addEventListener("change", () => {
+      if (!documentState) return;
+      const before = pendingSnapshot ?? snapshot();
+      const key = control.dataset.field!;
+      documentState.data[key] = control.value;
+      markEdited(before);
+      render();
+    });
+  });
+  document.querySelector<HTMLInputElement>("#particle-image-path")?.addEventListener("input", (event) => {
+    if (!documentState) return;
+    const before = pendingSnapshot ?? snapshot();
+    documentState.data.imagePath = (event.currentTarget as HTMLInputElement).value;
+    markEdited(before);
+    drawPreview();
+  });
+  document.querySelector<HTMLInputElement>("#particle-orientation")?.addEventListener("input", (event) => {
+    if (!documentState) return;
+    const before = pendingSnapshot ?? snapshot();
+    const value = Math.max(0, Math.min(1, Number((event.currentTarget as HTMLInputElement).value)));
+    documentState.data.orientation = value;
+    const output = (event.currentTarget as HTMLInputElement).parentElement?.querySelector("output");
+    if (output) output.value = value.toFixed(2);
+    markEdited(before);
+    drawPreview();
+  });
+  document.querySelector<HTMLInputElement>("#particle-rotation")?.addEventListener("input", (event) => {
+    if (!documentState) return;
+    const before = pendingSnapshot ?? snapshot();
+    documentState.data.rotation = Math.max(0, Math.min(1, Number((event.currentTarget as HTMLInputElement).value)));
+    markEdited(before);
+    drawPreview();
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-color-key]").forEach((control) => {
+    control.addEventListener("input", () => {
+      if (!documentState) return;
+      const key = control.dataset.colorKey!;
+      const field = control.dataset.colorField!;
+      const color = documentState.data[key] && typeof documentState.data[key] === "object"
+        ? documentState.data[key] as Record<string, unknown>
+        : {};
+      color[field] = Number(control.value);
+      const modeKey = key === "glowColor" ? "glowColorMode" : "coreColorMode";
+      color.mode = documentState.data[modeKey] === "AHSV" ? "AHSV" : "ARGB";
+      documentState.data[key] = color;
+      markEdited(pendingSnapshot ?? snapshot());
+      drawPreview();
+    });
+  });
+  document.querySelectorAll<HTMLSelectElement>("[data-color-mode-key]").forEach((control) => {
+    control.addEventListener("change", () => {
+      if (!documentState) return;
+      const key = control.dataset.colorModeKey!;
+      const modeKey = key === "glowColor" ? "glowColorMode" : "coreColorMode";
+      documentState.data[modeKey] = control.value;
+      const color = documentState.data[key] && typeof documentState.data[key] === "object"
+        ? documentState.data[key] as Record<string, unknown>
+        : {};
+      color.mode = control.value;
+      documentState.data[key] = color;
+      markEdited(pendingSnapshot ?? snapshot());
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-color-picker]").forEach((control) => {
+    control.addEventListener("input", () => {
+      if (!documentState) return;
+      const key = control.dataset.colorPicker!;
+      const hex = (control.value.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i) ?? []);
+      if (hex.length !== 4) return;
+      const color = documentState.data[key] && typeof documentState.data[key] === "object"
+        ? documentState.data[key] as Record<string, unknown>
+        : {};
+      const modeKey = key === "glowColor" ? "glowColorMode" : "coreColorMode";
+      if (documentState.data[modeKey] === "AHSV") {
+        const rgb = { r: parseInt(hex[1]!, 16), g: parseInt(hex[2]!, 16), b: parseInt(hex[3]!, 16) };
+        const max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
+        const min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
+        const delta = max - min;
+        let h = 0;
+        if (delta !== 0) {
+          if (max === rgb.r / 255) h = ((rgb.g - rgb.b) / 255) / delta;
+          else if (max === rgb.g / 255) h = 2 + ((rgb.b - rgb.r) / 255) / delta;
+          else h = 4 + ((rgb.r - rgb.g) / 255) / delta;
+          h /= 6;
+          if (h < 0) h += 1;
+        }
+        color.mode = "AHSV";
+        color.h = h;
+        color.s = max === 0 ? 0 : delta / max;
+        color.v = max;
+      } else {
+        color.mode = "ARGB";
+        color.r = parseInt(hex[1]!, 16) / 255;
+        color.g = parseInt(hex[2]!, 16) / 255;
+        color.b = parseInt(hex[3]!, 16) / 255;
+      }
+      documentState.data[key] = color;
+      markEdited(pendingSnapshot ?? snapshot());
+      render();
+    });
   });
   document.querySelectorAll<HTMLInputElement>("[data-point-index][data-point-axis]").forEach((control) => {
     control.addEventListener("input", () => {
@@ -664,46 +1049,6 @@ function bindFieldEvents(): void {
         : {};
       obj[axis] = Number(control.value);
       documentState.data[key] = obj;
-      markEdited(pendingSnapshot ?? snapshot());
-      drawPreview();
-    });
-  });
-  document.querySelectorAll<HTMLInputElement>("[data-trail-key]").forEach((control) => {
-    control.addEventListener("input", () => {
-      if (!documentState) return;
-      const key = control.dataset.trailKey!;
-      const trail = documentState.data.trail && typeof documentState.data.trail === "object"
-        ? documentState.data.trail as Record<string, unknown>
-        : {};
-      trail[key] = control instanceof HTMLInputElement && control.type === "checkbox" ? control.checked : Number(control.value);
-      documentState.data.trail = trail;
-      markEdited(pendingSnapshot ?? snapshot());
-      drawPreview();
-    });
-  });
-  document.querySelectorAll<HTMLInputElement>("[data-random-property]").forEach((control) => {
-    control.addEventListener("input", () => {
-      if (!documentState) return;
-      const offsets = documentState.data.randomOffsets && typeof documentState.data.randomOffsets === "object"
-        ? documentState.data.randomOffsets as Record<string, Record<string, unknown>>
-        : {};
-      const property = control.dataset.randomProperty!;
-      offsets[property] = offsets[property] ?? {};
-      const field = control.dataset.randomField!;
-      offsets[property][field] = control.type === "number" ? Number(control.value) : (control.value || null);
-      documentState.data.randomOffsets = offsets;
-      markEdited(pendingSnapshot ?? snapshot());
-    });
-  });
-  document.querySelectorAll<HTMLInputElement>("[data-oscillation-index]").forEach((control) => {
-    control.addEventListener("input", () => {
-      if (!documentState) return;
-      const items = Array.isArray(documentState.data.oscillations) ? documentState.data.oscillations as Array<Record<string, unknown>> : [];
-      const index = Number(control.dataset.oscillationIndex);
-      const field = control.dataset.oscillationField!;
-      if (!items[index]) return;
-      items[index][field] = control.type === "number" ? Number(control.value) : control.value;
-      documentState.data.oscillations = items;
       markEdited(pendingSnapshot ?? snapshot());
       drawPreview();
     });
@@ -792,45 +1137,6 @@ function bindFieldEvents(): void {
       markEdited(pendingSnapshot ?? snapshot());
     });
   });
-  bindPointFillHandle();
-}
-
-function bindPointFillHandle(): void {
-  const handle = document.querySelector<HTMLButtonElement>("#point-fill-handle");
-  if (!handle) return;
-  let dragging = false;
-  handle.addEventListener("pointerdown", (event) => {
-    dragging = true;
-    handle.setPointerCapture(event.pointerId);
-  });
-  handle.addEventListener("pointermove", (event) => {
-    if (!dragging || !documentState) return;
-    const grid = handle.closest(".points-field");
-    if (!grid) return;
-    const rect = grid.getBoundingClientRect();
-    const rowHeight = 36;
-    const offsetRows = Math.max(0, Math.floor((event.clientY - rect.bottom + rowHeight * 2) / rowHeight));
-    if (offsetRows <= 0) return;
-    const points = guidePoints();
-    if (!points.length) return;
-    const template = { ...points[points.length - 1]! };
-    const desired = points.length + offsetRows;
-    while (points.length < desired) {
-      points.push({ ...template });
-    }
-    documentState.data.points = points;
-  });
-  const stop = (): void => {
-    if (!dragging) return;
-    dragging = false;
-    if (!documentState) return;
-    const before = pendingSnapshot ?? snapshot();
-    documentState.data.points = guidePoints();
-    markEdited(before);
-    render();
-  };
-  handle.addEventListener("pointerup", stop);
-  handle.addEventListener("pointercancel", stop);
 }
 
 function guidePoints(): Point3[] {
@@ -873,7 +1179,6 @@ function bindMetadataEvents(): void {
       renderHeader();
     });
   };
-  setText("#meta-title", (value) => { if (documentState) documentState.title = value; });
   setText("#meta-description", (value) => { if (documentState) documentState.description = value; });
   setText("#ai-initial-model", (value) => { if (documentState) documentState.ai.initialGeneration.model = value; });
   setText("#ai-initial-prompt", (value) => { if (documentState) documentState.ai.initialGeneration.prompt = value; });
@@ -900,6 +1205,7 @@ async function chooseWorkspace(): Promise<void> {
 
 async function openWorkspace(path: string): Promise<void> {
   workspacePath = path;
+  unsupportedEditor = null;
   try {
     await window.gamebase.initializeWorkspace(path);
   } catch (error) {
@@ -923,10 +1229,12 @@ function schedulePersonalWorkspaceSave(): void {
         kind: tab.kind,
         filePath: tab.filePath,
         document: tab.document,
+        unsupported: tab.unsupported,
       })),
       activeTabId,
       history: pageHistory,
       historyIndex,
+      particleMotionAmount,
     });
   }, 250);
 }
@@ -936,11 +1244,15 @@ async function restorePersonalWorkspaceState(): Promise<void> {
   const state = await window.gamebase.readPersonalWorkspaceState(workspacePath);
   if (!state || typeof state !== "object") return;
   const personal = state as {
-    tabs?: Array<{ id?: string; title?: string; kind?: PartKind | null; filePath?: string | null; document?: PartDocument | null }>;
+    tabs?: Array<{ id?: string; title?: string; kind?: EditorTab["kind"]; filePath?: string | null; document?: PartDocument | null; unsupported?: EditorTab["unsupported"] }>;
     activeTabId?: string | null;
     history?: string[];
     historyIndex?: number;
+    particleMotionAmount?: number;
   };
+  particleMotionAmount = typeof personal.particleMotionAmount === "number"
+    ? Math.max(0, Math.min(1, personal.particleMotionAmount))
+    : 0;
   if (!Array.isArray(personal.tabs) || !personal.tabs.length) return;
   editorTabs = personal.tabs.map((tab) => ({
     id: tab.id || crypto.randomUUID(),
@@ -949,6 +1261,7 @@ async function restorePersonalWorkspaceState(): Promise<void> {
     filePath: tab.filePath ?? null,
     document: tab.document ?? null,
     dirty: false,
+    unsupported: tab.unsupported ?? null,
   }));
   activeTabId = personal.activeTabId && editorTabs.some((tab) => tab.id === personal.activeTabId)
     ? personal.activeTabId
@@ -961,6 +1274,9 @@ async function restorePersonalWorkspaceState(): Promise<void> {
   if (active) {
     documentState = active.document ? structuredClone(active.document) : null;
     currentPath = active.filePath;
+    unsupportedEditor = active.unsupported && active.filePath
+      ? { filePath: active.filePath, text: active.unsupported.text, binary: active.unsupported.binary, image: active.unsupported.image }
+      : null;
   }
 }
 
@@ -969,6 +1285,11 @@ async function refreshWorkspace(): Promise<void> {
   try {
     workspaceFiles = await window.gamebase.listFiles(workspacePath);
     workspaceTree = await window.gamebase.listWorkspaceTree(workspacePath) as WorkspaceTreeNode[];
+    if (expandedDirectories.size === 0) {
+      workspaceTree.forEach((node) => {
+        if (node.type === "directory") expandedDirectories.add(node.path);
+      });
+    }
     workspaceFiles.sort((a, b) => a.localeCompare(b));
     workspaceDocuments = [];
     workspaceReadErrors = [];
@@ -1026,10 +1347,11 @@ function resolveReference(index: number): void {
   showStatus("参照パスとUUIDを修正しました");
 }
 
+
 async function exportScenario(): Promise<void> {
   if (!documentState) return;
   if (!workspacePath) {
-    showStatus("MessagePack出力にはワークスペースを選択してください", true);
+    showStatus("Protobuf出力にはワークスペースを選択してください", true);
     return;
   }
   try {
@@ -1038,7 +1360,7 @@ async function exportScenario(): Promise<void> {
     for (const reference of findReferences(documentState.data)) {
       if (reference.path) inputPaths.add(reference.path.replace(/[\\/]/g, "/"));
     }
-    const payload = encode({
+    const payload = encodeProtobufAsset({
       formatVersion: "0.0",
       kind: documentState.kind,
       part: documentState,
@@ -1047,11 +1369,9 @@ async function exportScenario(): Promise<void> {
     const slash = sourceRelative.lastIndexOf("/");
     const directory = slash >= 0 ? sourceRelative.slice(0, slash) : "";
     const filename = slash >= 0 ? sourceRelative.slice(slash + 1) : sourceRelative;
-    const dot = filename.lastIndexOf(".");
-    const baseName = dot >= 0 ? filename.slice(0, dot) : filename;
-    const outputPath = `out/${directory ? `${directory}/` : ""}${baseName}.msgpack`;
+    const outputPath = `out/${directory ? `${directory}/` : ""}${filename}.pb`;
     const result = await window.gamebase.exportScenario(workspacePath, outputPath, payload, [...inputPaths]);
-    showStatus(`${result.updated ? "MessagePackを出力しました" : "変更はありません"} · ${outputPath}`);
+    showStatus(`${result.updated ? "Protobufを出力しました" : "変更はありません"} · ${outputPath}`);
   } catch (error) {
     showStatus(`出力に失敗しました: ${error instanceof Error ? error.message : String(error)}`, true);
   }
@@ -1066,27 +1386,52 @@ function showKeymap(): void {
   dialog.showModal();
 }
 
-function showContextMenu(event: MouseEvent, items: Array<{ label: string; action: () => void }>): void {
+type ContextMenuItem =
+  | { label: string; action: () => void }
+  | { separator: true }
+  | { label: string; children: ContextMenuItem[] };
+
+function showContextMenu(event: MouseEvent, items: ContextMenuItem[]): void {
   document.querySelector(".context-menu")?.remove();
   const menu = document.createElement("div");
   menu.className = "context-menu";
   menu.style.left = `${event.clientX}px`;
   menu.style.top = `${event.clientY}px`;
-  menu.innerHTML = items.map((item, index) => `<button data-menu-index="${index}">${esc(item.label)}</button>`).join("");
+  const buildItems = (container: HTMLElement, entries: ContextMenuItem[]): void => {
+    entries.forEach((item) => {
+      if ("separator" in item) {
+        const separator = document.createElement("div");
+        separator.className = "context-separator";
+        container.append(separator);
+      } else if ("children" in item) {
+        const nested = document.createElement("div");
+        nested.className = "context-nested";
+        const trigger = document.createElement("button");
+        trigger.innerHTML = `${esc(item.label)}<span>›</span>`;
+        const submenu = document.createElement("div");
+        submenu.className = "context-submenu";
+        buildItems(submenu, item.children);
+        nested.append(trigger, submenu);
+        container.append(nested);
+      } else {
+        const button = document.createElement("button");
+        button.textContent = item.label;
+        button.addEventListener("click", () => {
+          window.removeEventListener("mousedown", closeMenuOutside);
+          menu.remove();
+          item.action();
+        });
+        container.append(button);
+      }
+    });
+  };
+  buildItems(menu, items);
   document.body.append(menu);
   const closeMenuOutside = (outsideEvent: MouseEvent): void => {
     if (outsideEvent.target instanceof Node && menu.contains(outsideEvent.target)) return;
     menu.remove();
     window.removeEventListener("mousedown", closeMenuOutside);
   };
-  menu.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
-    button.addEventListener("click", () => {
-      const item = items[Number(button.dataset.menuIndex)];
-      window.removeEventListener("mousedown", closeMenuOutside);
-      menu.remove();
-      item?.action();
-    });
-  });
   window.setTimeout(() => window.addEventListener("mousedown", closeMenuOutside), 0);
 }
 
@@ -1096,12 +1441,14 @@ function showTabContextMenu(event: MouseEvent, tabId: string): void {
     { label: "その他のタブを閉じる", action: () => {
       [...editorTabs].filter((tab) => tab.id !== tabId).forEach((tab) => closeTab(tab.id));
     }},
+    { separator: true },
     { label: "右のタブを閉じる", action: () => {
       [...editorTabs.slice(index + 1)].forEach((tab) => closeTab(tab.id));
     }},
     { label: "左のタブを閉じる", action: () => {
       [...editorTabs.slice(0, index)].forEach((tab) => closeTab(tab.id));
     }},
+    { separator: true },
     { label: "未変更のタブを閉じる", action: () => {
       [...editorTabs].filter((tab) => !tab.dirty).forEach((tab) => closeTab(tab.id));
     }},
@@ -1128,9 +1475,10 @@ const visit = (nodes: WorkspaceTreeNode[]): WorkspaceTreeNode | null => {
 return visit(workspaceTree);
 }
 
+
 async function createWorkspaceFolder(relativeEntry: string | null = selectedWorkspaceEntry, proposedName?: string): Promise<void> {
   if (!workspacePath) return;
-  const name = proposedName?.trim() || "new-folder";
+  const name = proposedName?.trim() || "新しいフォルダー";
   try {
     const directory = creationDirectory(relativeEntry);
     const relativeName = directory ? `${directory}/${name}` : name;
@@ -1144,13 +1492,17 @@ async function createWorkspaceFolder(relativeEntry: string | null = selectedWork
 
 async function createWorkspaceFile(relativeEntry: string | null = selectedWorkspaceEntry, proposedName?: string): Promise<void> {
   if (!workspacePath) return;
-  const name = proposedName?.trim() || "untitled.txt";
+  const name = proposedName?.trim() || "新しいテキストファイル.txt";
   try {
     const directory = creationDirectory(relativeEntry);
     const relativeName = directory ? `${directory}/${name}` : name;
-    await window.gamebase.createWorkspaceFile(workspacePath, relativeName);
+    const createdPath = await window.gamebase.createWorkspaceFile(workspacePath, relativeName);
     await refreshWorkspace();
-    showStatus(`ファイル「${name}」を作成しました`);
+    await loadFile(createdPath);
+    const relativeCreated = relativePath(createdPath).replace(/\\/g, "/");
+    selectedWorkspaceEntry = relativeCreated;
+    showStatus(`テキストファイルを作成しました`);
+    await renameWorkspaceEntry(relativeCreated);
   } catch (error) {
     showStatus(error instanceof Error ? error.message : String(error), true);
   }
@@ -1158,15 +1510,17 @@ async function createWorkspaceFile(relativeEntry: string | null = selectedWorksp
 
 async function createWorkspacePart(kind: PartKind, relativeEntry: string | null = selectedWorkspaceEntry, proposedName?: string): Promise<void> {
   if (!workspacePath) return;
-  const name = proposedName ?? window.prompt("新しいファイル名（拡張子は自動）");
-  if (!name?.trim()) return;
+  const defaultName = proposedName ?? `新しい${partDefinition(kind).label}`;
   try {
     const directory = creationDirectory(relativeEntry);
-    const relativeName = directory ? `${directory}/${name.trim()}` : name.trim();
+    const relativeName = directory ? `${directory}/${defaultName}` : defaultName;
     const filePath = await window.gamebase.createWorkspacePart(workspacePath, relativeName, kind);
     await refreshWorkspace();
     await loadFile(filePath);
+    const relativeCreated = relativePath(filePath).replace(/\\/g, "/");
+    selectedWorkspaceEntry = relativeCreated;
     showStatus(`新規${partDefinition(kind).label}を作成しました`);
+    await renameWorkspaceEntry(relativeCreated);
   } catch (error) {
     showStatus(error instanceof Error ? error.message : String(error), true);
   }
@@ -1174,14 +1528,19 @@ async function createWorkspacePart(kind: PartKind, relativeEntry: string | null 
 
 function showWorkspaceContextMenu(event: MouseEvent): void {
   showContextMenu(event, [
-    { label: "新しいフォルダー", action: () => void createWorkspaceFolder(selectedWorkspaceEntry, "new-folder") },
-    { label: "新しいファイル", action: () => void createWorkspaceFile(selectedWorkspaceEntry, "untitled.txt") },
-    { label: "新規ガイド線", action: () => void createWorkspacePart("particle-guide-line", selectedWorkspaceEntry, "untitled") },
-    { label: "新規カスタムイージング", action: () => void createWorkspacePart("particle-easing", selectedWorkspaceEntry, "untitled") },
-    { label: "新規粒子", action: () => void createWorkspacePart("particle", selectedWorkspaceEntry, "untitled") },
-    { label: "新規放出ルール", action: () => void createWorkspacePart("particle-emission-rule", selectedWorkspaceEntry, "untitled") },
-    { label: "新規パーティクルライン", action: () => void createWorkspacePart("particle-line", selectedWorkspaceEntry, "untitled") },
-    { label: "新規パーティクルシナリオ", action: () => void createWorkspacePart("particle-scenario", selectedWorkspaceEntry, "untitled") },
+    { label: "新規作成", children: [
+      { label: "フォルダー", action: () => void createWorkspaceFolder(selectedWorkspaceEntry, "新しいフォルダー") },
+      { label: "テキストファイル", action: () => void createWorkspaceFile(selectedWorkspaceEntry, "新しいテキストファイル.txt") },
+      { separator: true },
+      { label: "パーツ", children: [
+        { label: "ガイド線", action: () => void createWorkspacePart("particle-guide-line", selectedWorkspaceEntry, "新しいガイド線") },
+        { label: "カスタムイージング", action: () => void createWorkspacePart("particle-easing", selectedWorkspaceEntry, "新しいカスタムイージング") },
+        { label: "粒子", action: () => void createWorkspacePart("particle", selectedWorkspaceEntry, "新しい粒子") },
+        { label: "放出ルール", action: () => void createWorkspacePart("particle-emission-rule", selectedWorkspaceEntry, "新しい放出ルール") },
+        { label: "パーティクルライン", action: () => void createWorkspacePart("particle-line", selectedWorkspaceEntry, "新しいパーティクルライン") },
+        { label: "パーティクルシナリオ", action: () => void createWorkspacePart("particle-scenario", selectedWorkspaceEntry, "新しいパーティクルシナリオ") },
+      ]},
+    ]},
   ]);
 }
 
@@ -1189,8 +1548,25 @@ async function renameWorkspaceEntry(relativePathValue: string): Promise<void> {
   if (!workspacePath || !relativePathValue) return;
   const node = findWorkspaceNode(relativePathValue);
   if (!node) return;
-  const newName = window.prompt("新しい名前", node.name);
-  if (!newName?.trim() || newName.trim() === node.name) return;
+  const initialName = node.type === "file"
+    ? (() => {
+      const dot = node.name.lastIndexOf(".");
+      return dot > 0 ? node.name.slice(0, dot) : node.name;
+    })()
+    : node.name;
+  const enteredName = await askRenameName(initialName);
+  if (enteredName === null || !enteredName.trim()) return;
+  const newName = node.type === "file"
+    ? (() => {
+      const dot = node.name.lastIndexOf(".");
+      const extension = dot > 0 ? node.name.slice(dot) : "";
+      const trimmed = enteredName.trim();
+      if (!extension) return trimmed;
+      if (trimmed.toLowerCase().endsWith(extension.toLowerCase())) return trimmed.slice(0, -extension.length) + extension;
+      return `${trimmed}${extension}`;
+    })()
+    : enteredName.trim();
+  if (newName === node.name) return;
   if (newName.includes("/") || newName.includes("\\") || newName.trim() === "." || newName.trim() === "..") {
     showStatus("ファイル名またはフォルダー名が無効です", true);
     return;
@@ -1198,16 +1574,76 @@ async function renameWorkspaceEntry(relativePathValue: string): Promise<void> {
   try {
     const renamedRelative = await window.gamebase.renameWorkspaceEntry(workspacePath, relativePathValue, newName.trim());
     const renamedAbsolute = `${workspacePath}\\${renamedRelative.replace(/\//g, "\\")}`;
+    const oldAbsolute = `${workspacePath}\\${relativePathValue.replace(/\//g, "\\")}`;
+    const normalizedOld = oldAbsolute.replace(/[\\/]/g, "\\").toLowerCase();
     editorTabs.forEach((tab) => {
-      if (tab.filePath === `${workspacePath}\\${relativePathValue.replace(/\//g, "\\")}`) {
+      if ((tab.filePath?.replace(/[\\/]/g, "\\").toLowerCase() ?? "") === normalizedOld) {
         tab.filePath = renamedAbsolute;
-        if (tab.document) tab.title = tab.document.title;
+        tab.title = fileDisplayName(renamedAbsolute);
       }
     });
-    if (currentPath === `${workspacePath}\\${relativePathValue.replace(/\//g, "\\")}`) currentPath = renamedAbsolute;
+    if ((currentPath?.replace(/[\\/]/g, "\\").toLowerCase() ?? "") === normalizedOld) {
+      currentPath = renamedAbsolute;
+      if (unsupportedEditor) unsupportedEditor.filePath = renamedAbsolute;
+    }
     selectedWorkspaceEntry = renamedRelative;
     await refreshWorkspace();
     schedulePersonalWorkspaceSave();
+    syncActiveTab();
+    if (unsupportedEditor) unsupportedEditor.filePath = renamedAbsolute;
+    if (documentState) renderHeader();
+    render();
+  } catch (error) {
+    showStatus(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+async function deleteWorkspaceEntry(relativePathValue: string): Promise<void> {
+  if (!workspacePath || !relativePathValue) return;
+  const node = findWorkspaceNode(relativePathValue);
+  if (!node) return;
+  if (!window.confirm(`${node.type === "directory" ? "フォルダー" : "ファイル"}「${node.name}」を削除しますか？`)) return;
+  try {
+    await window.gamebase.deleteWorkspaceEntry(workspacePath, relativePathValue);
+    const absolute = `${workspacePath}\\${relativePathValue.replace(/\//g, "\\")}`;
+    const directoryPrefix = `${absolute}\\`.toLowerCase();
+    editorTabs
+      .filter((tab) => {
+        const tabPath = tab.filePath?.toLowerCase() ?? "";
+        return tabPath === absolute.toLowerCase() || (node.type === "directory" && tabPath.startsWith(directoryPrefix));
+      })
+      .forEach((tab) => closeTab(tab.id));
+    if (currentPath?.toLowerCase() === absolute.toLowerCase()) {
+      documentState = null;
+      currentPath = null;
+      unsupportedEditor = null;
+    }
+    if (selectedWorkspaceEntry === relativePathValue) selectedWorkspaceEntry = null;
+    await refreshWorkspace();
+    render();
+    showStatus(`${node.type === "directory" ? "フォルダー" : "ファイル"}を削除しました`);
+  } catch (error) {
+    showStatus(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+async function moveWorkspaceEntry(relativeSource: string, relativeDirectory: string): Promise<void> {
+  if (!workspacePath || !relativeSource || !relativeDirectory) return;
+  try {
+    const renamedRelative = await window.gamebase.moveWorkspaceEntry(workspacePath, relativeSource, relativeDirectory);
+    const oldAbsolute = `${workspacePath}\\${relativeSource.replace(/\//g, "\\")}`;
+    const newAbsolute = `${workspacePath}\\${renamedRelative.replace(/\//g, "\\")}`;
+    editorTabs.forEach((tab) => {
+      if (tab.filePath?.toLowerCase() === oldAbsolute.toLowerCase()) {
+        tab.filePath = newAbsolute;
+        tab.title = fileDisplayName(newAbsolute);
+      }
+      if (currentPath?.toLowerCase() === oldAbsolute.toLowerCase()) currentPath = newAbsolute;
+    });
+    selectedWorkspaceEntry = renamedRelative;
+    await refreshWorkspace();
+    schedulePersonalWorkspaceSave();
+    showStatus(`移動しました · ${renamedRelative}`);
   } catch (error) {
     showStatus(error instanceof Error ? error.message : String(error), true);
   }
@@ -1216,14 +1652,21 @@ async function renameWorkspaceEntry(relativePathValue: string): Promise<void> {
 function showWorkspaceEntryContextMenu(event: MouseEvent, relativePathValue: string, type: "file" | "directory"): void {
   showContextMenu(event, [
     { label: "リネーム", action: () => void renameWorkspaceEntry(relativePathValue) },
-    { label: "新しいフォルダー", action: () => void createWorkspaceFolder(relativePathValue, "new-folder") },
-    { label: "新しいファイル", action: () => void createWorkspaceFile(relativePathValue, "untitled.txt") },
-    { label: "新規ガイド線", action: () => void createWorkspacePart("particle-guide-line", type === "directory" ? relativePathValue : relativePathValue, "untitled") },
-    { label: "新規カスタムイージング", action: () => void createWorkspacePart("particle-easing", relativePathValue, "untitled") },
-    { label: "新規粒子", action: () => void createWorkspacePart("particle", relativePathValue, "untitled") },
-    { label: "新規放出ルール", action: () => void createWorkspacePart("particle-emission-rule", relativePathValue, "untitled") },
-    { label: "新規パーティクルライン", action: () => void createWorkspacePart("particle-line", relativePathValue, "untitled") },
-    { label: "新規パーティクルシナリオ", action: () => void createWorkspacePart("particle-scenario", relativePathValue, "untitled") },
+    { label: "削除", action: () => void deleteWorkspaceEntry(relativePathValue) },
+    { separator: true },
+    { label: "新規作成", children: [
+      { label: "フォルダー", action: () => void createWorkspaceFolder(relativePathValue, "新しいフォルダー") },
+      { label: "テキストファイル", action: () => void createWorkspaceFile(relativePathValue, "新しいテキストファイル.txt") },
+      { separator: true },
+      { label: "パーツ", children: [
+        { label: "ガイド線", action: () => void createWorkspacePart("particle-guide-line", type === "directory" ? relativePathValue : relativePathValue, "新しいガイド線") },
+        { label: "カスタムイージング", action: () => void createWorkspacePart("particle-easing", relativePathValue, "新しいカスタムイージング") },
+        { label: "粒子", action: () => void createWorkspacePart("particle", relativePathValue, "新しい粒子") },
+        { label: "放出ルール", action: () => void createWorkspacePart("particle-emission-rule", relativePathValue, "新しい放出ルール") },
+        { label: "パーティクルライン", action: () => void createWorkspacePart("particle-line", relativePathValue, "新しいパーティクルライン") },
+        { label: "パーティクルシナリオ", action: () => void createWorkspacePart("particle-scenario", relativePathValue, "新しいパーティクルシナリオ") },
+      ]},
+    ]},
   ]);
 }
 
@@ -1242,20 +1685,30 @@ function setupThreeCanvas(canvas: HTMLCanvasElement): { renderer: THREE.WebGLRen
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setClearColor(0x141a24, 1);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(canvas.width, canvas.height, false);
+  const rect = canvas.getBoundingClientRect();
+  const cssWidth = Math.max(1, rect.width || canvas.width);
+  const cssHeight = Math.max(1, rect.height || canvas.height);
+  renderer.setSize(cssWidth, cssHeight, false);
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-1.15, 1.15, 0.95, -0.95, -10, 10);
+  const aspect = cssWidth / cssHeight;
+  const viewWidth = 2.3;
+  const viewHeight = viewWidth / aspect;
+  const camera = new THREE.OrthographicCamera(-viewWidth / 2, viewWidth / 2, viewHeight / 2, -viewHeight / 2, -10, 10);
   camera.position.z = 5;
   return { renderer, scene, camera };
 }
 
-function addPreviewGrid(scene: THREE.Scene): void {
+function addPreviewGrid(scene: THREE.Scene, z = 0): void {
   const material = new THREE.LineBasicMaterial({ color: 0x273342, transparent: true, opacity: 0.75 });
   for (let i = -8; i <= 8; i++) {
     const p = i / 8;
     const vertical = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p, -1, 0), new THREE.Vector3(p, 1, 0)]);
     const horizontal = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-1, p, 0), new THREE.Vector3(1, p, 0)]);
-    scene.add(new THREE.Line(vertical, material), new THREE.Line(horizontal, material));
+    const verticalLine = new THREE.Line(vertical, material);
+    const horizontalLine = new THREE.Line(horizontal, material);
+    verticalLine.position.z = z;
+    horizontalLine.position.z = z;
+    scene.add(verticalLine, horizontalLine);
   }
 }
 
@@ -1269,18 +1722,21 @@ function drawGuideThreeViews(): void {
     const canvas = document.querySelector<HTMLCanvasElement>(`#guide-canvas-${id}`);
     if (!canvas) return;
     const { renderer, scene, camera } = setupThreeCanvas(canvas);
-    addPreviewGrid(scene);
+    addPreviewGrid(scene, -0.5);
     const points = guidePoints().map((point) => axes(point));
     if (points.length) {
       const curve = new THREE.CatmullRomCurve3(points);
       const geometry = new THREE.BufferGeometry().setFromPoints(curve.getPoints(80));
-      scene.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x70d6ff, linewidth: 3 })));
+      const curveLine = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x70d6ff, linewidth: 3 }));
+      curveLine.position.z = 0.1;
+      scene.add(curveLine);
       points.forEach((point, index) => {
         const dot = new THREE.Mesh(
           new THREE.CircleGeometry(0.025, 20),
           new THREE.MeshBasicMaterial({ color: index === 0 ? 0xffffff : 0x54c7ec }),
         );
         dot.position.copy(point);
+        dot.position.z = 0.2;
         scene.add(dot);
       });
       bindGuideCanvasDrag(canvas, id as GuideView);
@@ -1340,7 +1796,7 @@ function drawEasingPreview(): void {
   const canvas = document.querySelector<HTMLCanvasElement>("#preview-canvas");
   if (!canvas) return;
   const { renderer, scene, camera } = setupThreeCanvas(canvas);
-  addPreviewGrid(scene);
+  addPreviewGrid(scene, -0.5);
   const points = Array.isArray(documentState?.data.controlPoints)
     ? (documentState!.data.controlPoints as Array<{ x?: number; y?: number }>)
     : [];
@@ -1351,10 +1807,12 @@ function drawEasingPreview(): void {
   ));
   if (bezierPoints.length >= 4) {
     const curve = new THREE.CubicBezierCurve3(bezierPoints[0]!, bezierPoints[1]!, bezierPoints[2]!, bezierPoints[3]!);
-    scene.add(new THREE.Line(
+    const curveLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(curve.getPoints(100)),
       new THREE.LineBasicMaterial({ color: 0x54c7ec, linewidth: 3 }),
-    ));
+    );
+    curveLine.position.z = 0.1;
+    scene.add(curveLine);
   }
   bezierPoints.forEach((point, index) => {
     const mesh = new THREE.Mesh(
@@ -1362,6 +1820,7 @@ function drawEasingPreview(): void {
       new THREE.MeshBasicMaterial({ color: index === 0 || index === 3 ? 0xffffff : 0xf0b660 }),
     );
     mesh.position.copy(point);
+    mesh.position.z = 0.2;
     scene.add(mesh);
   });
   renderer.render(scene, camera);
@@ -1375,8 +1834,8 @@ function bindEasingCanvasDrag(canvas: HTMLCanvasElement): void {
   const pointPosition = (event: PointerEvent): { x: number; y: number } => {
     const rect = canvas.getBoundingClientRect();
     return {
-      x: Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width - 0.5) * 2)),
-      y: Math.max(-1, Math.min(1, (0.5 - (event.clientY - rect.top) / rect.height) * 1.8)),
+      x: Math.max(-1.15, Math.min(1.15, ((event.clientX - rect.left) / rect.width - 0.5) * 2.3)),
+      y: Math.max(-0.95, Math.min(0.95, (0.5 - (event.clientY - rect.top) / rect.height) * 1.9)),
     };
   };
   canvas.addEventListener("pointerdown", (event) => {
@@ -1389,14 +1848,15 @@ function bindEasingCanvasDrag(canvas: HTMLCanvasElement): void {
       if (d < distance) { distance = d; nearest = index; }
     });
     dragged = nearest;
+    if (dragged >= 0) canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
     if (dragged < 0 || !documentState) return;
     const pos = pointPosition(event);
     const points = documentState.data.controlPoints as Array<{ x?: number; y?: number }>;
     points[dragged] = {
-      x: Math.max(0, Math.min(1, (pos.x + 1) / 2)),
-      y: Math.max(0, Math.min(1, (pos.y + 0.9) / 1.8)),
+      x: Math.max(0, Math.min(1, (pos.x + 1.15) / 2.3)),
+      y: Math.max(0, Math.min(1, (pos.y + 0.95) / 1.9)),
     };
     documentState.data.controlPoints = points;
     const jsonField = document.querySelector<HTMLTextAreaElement>('textarea[data-field="controlPoints"]');
@@ -1409,20 +1869,100 @@ function bindEasingCanvasDrag(canvas: HTMLCanvasElement): void {
   canvas.addEventListener("pointercancel", stop);
 }
 
+
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function drawParticleSubPreview(canvas: HTMLCanvasElement, seed: number): void {
+  if (!documentState) return;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  const random = seededRandom(seed);
+  const data = documentState.data;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#141a24";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const glowColor = particleColorCss(data.glowColor, "#77d9ff");
+  const coreColor = particleColorCss(data.coreColor, "#ffffff");
+  const size = Math.max(4, Number(data.size ?? 12));
+  const x = canvas.width / 2;
+  const y = canvas.height / 2;
+  const orientation = Math.max(0, Math.min(1, Number(data.orientation ?? 0)));
+  const baseRotation = Math.PI * 2 * Math.max(0, Math.min(1, Number(data.rotation ?? 0)));
+  const angle = baseRotation;
+  context.save();
+  context.translate(x, y);
+  context.rotate(angle);
+  const afterglow = Math.max(0, Math.min(100, Number(data.afterglow ?? 20)));
+  context.shadowBlur = Math.max(4, Number(data.glow ?? 1.5) * 4 * (1 + afterglow / 100));
+  context.shadowColor = glowColor;
+  context.fillStyle = glowColor;
+  if (data.shape === "triangle") {
+    context.beginPath();
+    context.moveTo(0, -size);
+    context.lineTo(size * 0.9, size * 0.7);
+    context.lineTo(-size * 0.9, size * 0.7);
+    context.closePath();
+  } else if (data.shape === "image") {
+    context.fillRect(-size, -size * 0.75, size * 2, size * 1.5);
+    if (typeof data.imagePath === "string" && data.imagePath && workspacePath) {
+      const absoluteImage = `${workspacePath}\\${data.imagePath.replace(/\//g, "\\")}`;
+      void window.gamebase.readBinary(absoluteImage).then((bytes) => {
+        let binary = "";
+        bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+        const mime = absoluteImage.toLowerCase().endsWith(".png") ? "image/png"
+          : absoluteImage.toLowerCase().endsWith(".jpg") || absoluteImage.toLowerCase().endsWith(".jpeg") ? "image/jpeg"
+          : absoluteImage.toLowerCase().endsWith(".gif") ? "image/gif"
+          : absoluteImage.toLowerCase().endsWith(".webp") ? "image/webp"
+          : "application/octet-stream";
+        const image = new Image();
+        image.onload = () => {
+          context.save();
+          context.translate(x, y);
+          context.rotate(angle);
+          context.drawImage(image, -size, -size * 0.75, size * 2, size * 1.5);
+          context.restore();
+        };
+        image.src = `data:${mime};base64,${btoa(binary)}`;
+      }).catch(() => undefined);
+    }
+  } else {
+    context.beginPath();
+    context.arc(0, 0, size, 0, Math.PI * 2);
+  }
+  context.fill();
+  context.fillStyle = coreColor;
+  context.beginPath();
+  context.arc(0, 0, Math.max(1, size * 0.22), 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
 function drawParticleThreePreview(): void {
   const canvas = document.querySelector<HTMLCanvasElement>("#preview-canvas");
   if (!canvas || !documentState) return;
+  if (particlePreviewFrame !== undefined) cancelAnimationFrame(particlePreviewFrame);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setClearColor(0x141a24, 1);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(canvas.width, canvas.height, false);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, canvas.width / canvas.height, 0.1, 100);
-  camera.position.set(0, 0, 6);
+  const camera = new THREE.PerspectiveCamera(32, canvas.width / canvas.height, 0.1, 100);
+  camera.position.set(0, 0, 4.2);
   const data = documentState.data;
-  const color = new THREE.Color(typeof data.color === "string" ? data.color : "#77d9ff");
+  const glowRgb = particleColorRgb(data.glowColor, { r: 119, g: 217, b: 255 });
+  const coreRgb = particleColorRgb(data.coreColor, { r: 255, g: 255, b: 255 });
+  const color = new THREE.Color(glowRgb.r / 255, glowRgb.g / 255, glowRgb.b / 255);
+  const coreColor = new THREE.Color(coreRgb.r / 255, coreRgb.g / 255, coreRgb.b / 255);
   const glow = Math.max(0, Number(data.glow ?? 1.5));
-  const bloom = Math.max(0, Number(data.bloom ?? glow));
+  const afterglow = Math.max(0, Math.min(100, Number(data.afterglow ?? 20)));
+  const bloom = glow * (afterglow / 100);
   const softness = Math.max(0, Math.min(1, Number(data.softness ?? 0.65)));
   const count = documentState.kind === "particle" ? 1 : 180;
   const positions = new Float32Array(count * 3);
@@ -1445,12 +1985,14 @@ function drawParticleThreePreview(): void {
         : THREE.AdditiveBlending,
     uniforms: {
       uColor: { value: color },
+      uCoreColor: { value: coreColor },
       uGlow: { value: glow },
-      uSize: { value: Math.max(10, Number(data.size ?? 12)) * 0.35 },
-      uAlpha: { value: Math.max(0, Number(data.alpha ?? 1)) },
+      uSize: { value: Math.max(24, Number(data.size ?? 12)) * 1.35 },
+      uAlpha: { value: particleColorAlpha(data.glowColor, 1) },
       uBloom: { value: bloom },
       uSoftness: { value: softness },
       uTime: { value: performance.now() / 1000 },
+      uShape: { value: data.shape === "triangle" ? 1 : data.shape === "image" ? 2 : 0 },
     },
     vertexShader: `
       uniform float uSize;
@@ -1463,29 +2005,118 @@ function drawParticleThreePreview(): void {
       }`,
     fragmentShader: `
       uniform vec3 uColor;
+      uniform vec3 uCoreColor;
       uniform float uGlow;
       uniform float uAlpha;
       uniform float uBloom;
       uniform float uSoftness;
       uniform float uTime;
+      uniform float uShape;
       void main() {
         vec2 p = gl_PointCoord - 0.5;
         float r = length(p);
+        if (uShape > 0.5 && uShape < 1.5) {
+          float triangle = max(abs(p.x) * 0.9 + p.y * 0.45, -p.y - 0.42);
+          if (triangle > 0.38) discard;
+        }
         float core = smoothstep(0.18, 0.0, r);
         float halo = exp(-r * r * (12.0 + uSoftness * 18.0)) * uGlow;
         float bloomHalo = exp(-r * r * 5.0) * uBloom;
         float flicker = 0.92 + 0.08 * sin(uTime * 3.0);
         float alpha = (core + halo * 0.7 + bloomHalo * 0.25) * uAlpha * flicker;
         if (r > 0.5) discard;
-        gl_FragColor = vec4(uColor * (1.0 + core * uGlow), alpha);
+        vec3 finalColor = mix(uColor, uCoreColor, core);
+        gl_FragColor = vec4(finalColor * (1.0 + core * uGlow), alpha);
       }`,
   });
-  scene.add(new THREE.Points(geometry, material));
-  renderer.render(scene, camera);
+  const pointsObject = new THREE.Points(geometry, material);
+  const rotation = Math.PI * 2 * Math.max(0, Math.min(1, Number(data.rotation ?? 0)));
+  const orientation = Math.max(0, Math.min(1, Number(data.orientation ?? 0)));
+  pointsObject.rotation.z = rotation;
+  if (orientation >= 0.5) {
+    pointsObject.rotation.x = Math.random() * Math.PI * 2;
+    pointsObject.rotation.y = Math.random() * Math.PI * 2;
+  }
+  scene.add(pointsObject);
+
+
+  if (data.shape === "image" && typeof data.imagePath === "string" && data.imagePath) {
+    const absoluteImage = data.imagePath.startsWith("/")
+      ? data.imagePath
+      : workspacePath
+        ? `${workspacePath}\\${data.imagePath.replace(/\//g, "\\")}`
+        : data.imagePath;
+    void window.gamebase.readBinary(absoluteImage).then((bytes) => {
+      const mime = absoluteImage.toLowerCase().endsWith(".png") ? "image/png"
+        : absoluteImage.toLowerCase().endsWith(".jpg") || absoluteImage.toLowerCase().endsWith(".jpeg") ? "image/jpeg"
+        : absoluteImage.toLowerCase().endsWith(".gif") ? "image/gif"
+        : absoluteImage.toLowerCase().endsWith(".webp") ? "image/webp"
+        : "application/octet-stream";
+      let binary = "";
+      bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+      const texture = new THREE.TextureLoader().load(`data:${mime};base64,${btoa(binary)}`);
+      const spriteMaterial = new THREE.SpriteMaterial({ map: texture, transparent: true });
+      const sprite = new THREE.Sprite(spriteMaterial);
+      sprite.scale.set(1.2, 1.2, 1);
+      sprite.rotation.z = rotation;
+      if (orientation >= 0.5) {
+        sprite.rotation.z = rotation + Math.random() * Math.PI * 2;
+      }
+      scene.add(sprite);
+      renderer.render(scene, camera);
+    }).catch(() => undefined);
+  }
+
+  const basePositions = positions.slice();
+  const startedAt = performance.now();
+  const renderFrame = (now: number): void => {
+    const elapsed = (now - startedAt) / 1000;
+    const previewTimeScale = 0.3;
+    const motionTime = elapsed * previewTimeScale * particleMotionAmount;
+    const oscillationTime = elapsed * previewTimeScale;
+
+    for (let i = 0; i < count; i++) {
+      const bx = basePositions[i * 3] ?? 0;
+      const by = basePositions[i * 3 + 1] ?? 0;
+      const bz = basePositions[i * 3 + 2] ?? 0;
+      let x = bx;
+      let y = by;
+      let z = bz;
+
+      if (documentState?.kind === "particle") {
+        x += Math.sin(motionTime * 5.7) * 0.38;
+        y += Math.sin(motionTime * 3.9 + 1.2) * 0.32;
+        z += Math.sin(motionTime * 7.1 + 2.4) * 0.22;
+
+      }
+
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+    }
+    geometry.attributes.position.needsUpdate = true;
+    material.uniforms.uSize.value = Math.max(24, Number(data.size ?? 12)) * 1.35;
+    material.uniforms.uAlpha.value = particleColorAlpha(data.glowColor, 1);
+    material.uniforms.uTime.value = oscillationTime;
+    renderer.render(scene, camera);
+    particlePreviewFrame = requestAnimationFrame(renderFrame);
+  };
+  particlePreviewFrame = requestAnimationFrame(renderFrame);
+
+  for (let index = 0; index < 9; index++) {
+    const subCanvas = document.querySelector<HTMLCanvasElement>(`#particle-sub-canvas-${index}`);
+    if (subCanvas) drawParticleSubPreview(subCanvas, 1009 + index * 7919);
+  }
 }
 
 function drawPreview(): void {
   if (!documentState) return;
+  if (documentState.kind !== "particle") {
+    if (particlePreviewFrame !== undefined) {
+      cancelAnimationFrame(particlePreviewFrame);
+      particlePreviewFrame = undefined;
+    }
+  }
   if (documentState.kind === "particle-guide-line") {
     drawGuideThreeViews();
     return;
@@ -1498,6 +2129,12 @@ function drawPreview(): void {
 }
 
 document.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement | null;
+  const isEditing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+  if (event.key === "Delete" && selectedWorkspaceEntry && !isEditing) {
+    event.preventDefault();
+    void deleteWorkspaceEntry(selectedWorkspaceEntry);
+  }
   if (event.key === "F2" && selectedWorkspaceEntry) {
     event.preventDefault();
     void renameWorkspaceEntry(selectedWorkspaceEntry);
@@ -1532,3 +2169,10 @@ async function initializeApplication(): Promise<void> {
 }
 
 void initializeApplication();
+
+window.addEventListener("error", (event) => {
+  showJavaScriptError(event.error ?? event.message);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  showJavaScriptError(event.reason);
+});

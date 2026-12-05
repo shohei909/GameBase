@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package gamebase.particle;
+
+message PartReference {
+  string path = 1;
+  string uuid = 2;
+}
+
+message ParticleLineEmission {
+  // 放出ルール
+  PartReference emission_rule = 1;
+  // 移動イージング
+  string start_point_easing = 2;
+  // 粒子
+  PartReference particle = 3;
+  // フェードイン
+  float fade_in = 4;
+  // フェードアウト
+  float fade_out = 5;
+  // フェードイージング
+  string fade_easing = 6;
+}
+
+message ParticleLine {
+  string format_version = 1;
+  string uuid = 2;
+  // 放出タプル (ルール・粒子・移動・フェード)
+  repeated ParticleLineEmission emissions = 4;
+  oneof guide_line {
+    // ガイド線参照
+    PartReference guide_line_reference = 3;
+  }
+}

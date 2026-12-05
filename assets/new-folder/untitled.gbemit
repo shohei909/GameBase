@@ -1,0 +1,40 @@
+formatVersion: "0.0"
+kind: particle-emission-rule
+uuid: 9069e5a4-cc77-4ee1-8926-ae6b572fd5d0
+description: ""
+ai:
+  initiallyAiGenerated: false
+  humanEdited: false
+  aiEdited: false
+  initialGeneration:
+    model: ""
+    prompt: ""
+  latestGeneration:
+    model: ""
+    prompt: ""
+data:
+  startTime: 0
+  endTime: 1
+  startRate: 20
+  endRate: 0
+  rateEasing: Linear
+  initialOffset:
+    x: 0
+    y: 0
+    z: 0
+  velocity:
+    magnitude: 1
+    directions:
+      - direction: lineForward
+        weight: 1
+  airResistance: 0.1
+  acceleration:
+    magnitude: 0
+    directions:
+      - direction: ground
+        weight: 1
+  lineFollow: 0
+  randomOffsets:
+    velocity:
+      range: 0.2
+      distributionEasing: QuadOut

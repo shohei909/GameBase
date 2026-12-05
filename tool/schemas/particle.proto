@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package gamebase.particle;
+
+import "google/protobuf/empty.proto";
+
+message ParticleVec3 {
+  // X
+  float x = 1;
+  // Y
+  float y = 2;
+  // Z
+  float z = 3;
+}
+
+message ParticleColor {
+  // 形式
+  string mode = 1;
+  // A
+  float alpha = 2;
+  // R
+  float r = 3;
+  // G
+  float g = 4;
+  // B
+  float b = 5;
+  // H
+  float h = 6;
+  // S
+  float s = 7;
+  // V
+  float v = 8;
+}
+
+message ArgbColor {
+  // 形式
+  string mode = 1;
+  // A
+  float alpha = 2;
+  // R
+  float r = 3;
+  // G
+  float g = 4;
+  // B
+  float b = 5;
+}
+
+message AhsvColor {
+  // 形式
+  string mode = 1;
+  // A
+  float alpha = 2;
+  // H
+  float h = 3;
+  // S
+  float s = 4;
+  // V
+  float v = 5;
+}
+
+message Particle {
+  string format_version = 1;
+  string uuid = 2;
+  // 向き：カメラ方向 0 — ランダム方向 1
+  float orientation = 5;
+  // 回転（正面）
+  float rotation = 6;
+  // 発光強度
+  float glow = 9;
+  // サイズ
+  float size = 10;
+  // 残光
+  float afterglow = 17;
+  // 位置オフセット
+  ParticleVec3 position_offset = 12;
+  // 形状
+  oneof shape {
+    // circle
+    google.protobuf.Empty circle = 3;
+    // triangle
+    google.protobuf.Empty triangle = 14;
+    // 画像指定
+    // 画像パス
+    string image_path = 4;
+  }
+  oneof glow_color {
+    // 光の色
+    ArgbColor glow_argb = 7;
+    // 光の色
+    AhsvColor glow_ahsv = 15;
+  }
+  oneof core_color {
+    // 中心の色
+    ArgbColor core_argb = 8;
+    // 中心の色
+    AhsvColor core_ahsv = 16;
+  }
+}

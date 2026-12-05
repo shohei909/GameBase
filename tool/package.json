@@ -15,7 +15,6 @@
     "dist:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
-    "@msgpack/msgpack": "^3.1.2",
     "@types/three": "^0.187.0",
     "three": "^0.187.0",
     "yaml": "^2.7.0"
@@ -38,6 +37,7 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "schemas/**/*",
       "package.json"
     ],
     "fileAssociations": [

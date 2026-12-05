@@ -5,7 +5,7 @@ title: 新しいガイド線
 description: ""
 ai:
   initiallyAiGenerated: false
-  humanEdited: false
+  humanEdited: true
   aiEdited: false
   initialGeneration:
     model: ""

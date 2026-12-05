@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package gamebase.particle;
+
+message Vec2 {
+  // X
+  float x = 1;
+  // Y
+  float y = 2;
+}
+
+message ParticleEasing {
+  string format_version = 1;
+  string uuid = 2;
+  // ベジェ制御点
+  repeated Vec2 control_points = 3;
+}

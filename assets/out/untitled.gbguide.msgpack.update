@@ -1,0 +1,9 @@
+inputs:
+  - path: untitled.gbguide
+    hash: ac43270b7f295e0de5dc29781f7069de33f8764525f791279951673b6cf2a141
+    lastWriteTime: 1796396353957.82
+output:
+  path: out/untitled.gbguide.msgpack
+  hash: 19d010953ab031d2e303047726c7796616b76496ed1df14765bc338b889be373
+  lastWriteTime: 1796396354056.82
+outputProgramVersion: 0.1.0

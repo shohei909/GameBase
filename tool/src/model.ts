@@ -25,23 +25,26 @@ export const PARTS = {
     icon: "✦",
     description: "移動ルールを持たない粒子の見た目と、時間変化・ばらつきを定義します。",
     fields: [
-      { key: "shape", label: "形状", type: "select", options: ["circle", "square", "star", "ring"] },
-      { key: "color", label: "光の色", type: "color" },
-      { key: "coreColor", label: "中心の色", type: "color" },
-      { key: "alpha", label: "アルファ", type: "number", min: 0, max: 1, step: 0.01 },
+      { key: "shape", label: "形状", type: "select", options: ["circle", "triangle", "image"] },
+      { key: "imagePath", label: "画像パス", type: "text" },
+      { key: "orientation", label: "向き：カメラ方向 0 — ランダム方向 1", type: "number", min: 0, max: 1, step: 0.01 },
+      { key: "rotation", label: "回転（正面から見た回転）", type: "number", min: 0, max: 1, step: 0.01 },
+      { key: "glowColor", label: "光の色", type: "particle-color" },
+      { key: "coreColor", label: "中心の色", type: "particle-color" },
       { key: "glow", label: "発光強度", type: "number", min: 0, max: 10, step: 0.1 },
       { key: "size", label: "サイズ", type: "number", min: 0, max: 100, step: 0.1 },
-      { key: "trail", label: "軌跡設定", type: "json" },
+      { key: "afterglow", label: "残光", type: "number", min: 0, max: 100, step: 0.1 },
       { key: "positionOffset", label: "位置オフセット", type: "json" },
-      { key: "randomOffsets", label: "ランダムオフセット", type: "json" },
-      { key: "oscillations", label: "揺らぎ (複数合成可)", type: "json" },
     ],
     initial: {
-      shape: "circle", color: "#77d9ff", coreColor: "#ffffff", alpha: 1, glow: 1.5, size: 12,
-      trail: { enabled: true, length: 0.25, fade: 0.8 },
+      shape: "circle", imagePath: "", orientation: 0, rotation: 0,
+      glowColorMode: "ARGB",
+      glowColor: { mode: "ARGB", a: 1, r: 119 / 255, g: 217 / 255, b: 1 },
+      coreColorMode: "ARGB",
+      coreColor: { mode: "ARGB", a: 1, r: 1, g: 1, b: 1 },
+      glow: 1.5, size: 12,
+      afterglow: 20,
       positionOffset: { x: 0, y: 0, z: 0 },
-      randomOffsets: { size: { range: 0.2, distributionEasing: null }, alpha: { range: 0.1, distributionEasing: null } },
-      oscillations: [{ property: "size", range: 0.15, periodSeconds: 1.2, easing: "QuadOut" }],
     },
   },
   emissionRule: {
@@ -95,7 +98,7 @@ export const PARTS = {
     kind: "particle-scenario",
     label: "パーティクルシナリオ",
     icon: "▤",
-    description: "タイムライン上にパーティクルラインを配置し、再生区間・変形・フェード・エコーを設定します。MessagePack形式で出力します。",
+    description: "タイムライン上にパーティクルラインを配置し、再生区間・変形・フェード・エコーを設定します。Protobuf形式で出力します。",
     fields: [
       { key: "timeline", label: "タイムライン配置", type: "json" },
       { key: "outputPath", label: "出力先 (ワークスペース相対)", type: "text" },
@@ -110,18 +113,17 @@ export const PARTS = {
         fadeIn: 0.2, fadeOut: 0.4,
         echo: { count: 1, interval: 0.2, positionDelta: { x: 0, y: 0, z: 0 }, rotationDelta: { x: 0, y: 0, z: 0 }, scaleDelta: { x: 0, y: 0, z: 0 } },
       }],
-      outputPath: "build/particle-effect.msgpack",
+      outputPath: "build/particle-effect.pb",
     },
   },
 } as const;
 
 export type PartKind = (typeof PARTS)[keyof typeof PARTS]["kind"];
-export type FieldType = "json" | "number" | "text" | "select" | "color" | "points" | "bezier";
+export type FieldType = "json" | "number" | "text" | "select" | "color" | "points" | "bezier" | "particle-color";
 export type PartDocument = {
   formatVersion: string;
   kind: PartKind;
   uuid: string;
-  title: string;
   description: string;
   ai: {
     initiallyAiGenerated: boolean;
@@ -150,7 +152,6 @@ export function newDocument(kind: PartKind): PartDocument {
     formatVersion: "0.0",
     kind,
     uuid: crypto.randomUUID(),
-    title: `新しい${definition.label}`,
     description: "",
     ai: {
       initiallyAiGenerated: false,
@@ -171,7 +172,6 @@ export function isPartDocument(value: unknown): value is PartDocument {
     typeof document.kind === "string" &&
     Object.values(PARTS).some((part) => part.kind === document.kind) &&
     typeof document.uuid === "string" &&
-    typeof document.title === "string" &&
     typeof document.data === "object" &&
     document.data !== null
   );

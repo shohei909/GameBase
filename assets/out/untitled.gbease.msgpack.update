@@ -1,0 +1,9 @@
+inputs:
+  - path: untitled.gbease
+    hash: b41138bb3c38e9d391ea963f794b10cc64b6d6b0b85b9a6fa05a446821dcbe1c
+    lastWriteTime: 1796396367740.6023
+output:
+  path: out/untitled.gbease.msgpack
+  hash: fd80a3ba1b2cb52918f5e3bf72e91a55bcb7d3e3b81cc008b3824dc79ab85f4c
+  lastWriteTime: 1796396367779.604
+outputProgramVersion: 0.1.0

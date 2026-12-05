@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package gamebase.particle;
+
+message Vec3 {
+  // X
+  float x = 1;
+  // Y
+  float y = 2;
+  // Z
+  float z = 3;
+}
+
+message ParticleGuideLine {
+  string format_version = 1;
+  string uuid = 2;
+  // 制御点 (X, Y, Z)
+  repeated Vec3 points = 3;
+}

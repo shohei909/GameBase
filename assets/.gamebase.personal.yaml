@@ -1,73 +1,9 @@
 formatVersion: "0.0"
 tabs:
-  - id: ef096f7e-47b5-4e00-ac82-76f22d2a2639
-    title: 新しいガイド線
+  - id: 0e777181-b4e1-43d9-9dd9-0bd86abb03b3
+    title: aa.gbguide
     kind: particle-guide-line
-    filePath: J:\making\git\GameBase\assets\untitled.gbguide
-    document:
-      formatVersion: "0.0"
-      kind: particle-guide-line
-      uuid: 7e2dd52f-534c-4cee-a85f-abe32ba1e5b2
-      title: 新しいガイド線
-      description: ""
-      ai:
-        initiallyAiGenerated: false
-        humanEdited: false
-        aiEdited: false
-        initialGeneration:
-          model: ""
-          prompt: ""
-        latestGeneration:
-          model: ""
-          prompt: ""
-      data:
-        points:
-          - x: -0.8
-            y: 0
-            z: 0
-          - x: -0.25
-            y: 0.45
-            z: 0
-          - x: 0.3
-            y: -0.3
-            z: 0
-          - x: 0.8
-            y: 0
-            z: 0
-  - id: 97181d96-ea74-40ff-b6c5-cdf1f9a3ad58
-    title: 新しいカスタムイージング
-    kind: particle-easing
-    filePath: J:\making\git\GameBase\assets\untitled.gbease
-    document:
-      formatVersion: "0.0"
-      kind: particle-easing
-      uuid: 51211d98-2680-4bb7-92ac-f85ebda16445
-      title: 新しいカスタムイージング
-      description: ""
-      ai:
-        initiallyAiGenerated: false
-        humanEdited: true
-        aiEdited: false
-        initialGeneration:
-          model: ""
-          prompt: ""
-        latestGeneration:
-          model: ""
-          prompt: ""
-      data:
-        controlPoints:
-          - x: 0
-            y: 0
-          - x: 0.25
-            y: 0.1
-          - x: 0.25
-            y: 1
-          - x: 1
-            y: 1
-  - id: d92e99ce-eecd-4fe3-8da4-0f4348859b83
-    title: 新しいガイド線
-    kind: particle-guide-line
-    filePath: J:\making\git\GameBase\assets\new-folder\untitled.gbguide
+    filePath: J:\making\git\GameBase\assets\new-folder\aa.gbguide
     document:
       formatVersion: "0.0"
       kind: particle-guide-line
@@ -76,7 +12,7 @@ tabs:
       description: ""
       ai:
         initiallyAiGenerated: false
-        humanEdited: false
+        humanEdited: true
         aiEdited: false
         initialGeneration:
           model: ""
@@ -98,15 +34,70 @@ tabs:
           - x: 0.8
             y: 0
             z: 0
-  - id: ed85c303-4531-4500-b281-32e9f97fc7f1
-    title: 新しい粒子
+    unsupported: null
+  - id: 688d0f82-6234-484a-8035-b9096a9f9c12
+    title: untitled.gbemit
+    kind: particle-emission-rule
+    filePath: J:\making\git\GameBase\assets\new-folder\untitled.gbemit
+    document:
+      formatVersion: "0.0"
+      kind: particle-emission-rule
+      uuid: 9069e5a4-cc77-4ee1-8926-ae6b572fd5d0
+      description: ""
+      ai:
+        initiallyAiGenerated: false
+        humanEdited: false
+        aiEdited: false
+        initialGeneration:
+          model: ""
+          prompt: ""
+        latestGeneration:
+          model: ""
+          prompt: ""
+      data:
+        startTime: 0
+        endTime: 1
+        startRate: 20
+        endRate: 0
+        rateEasing: Linear
+        initialOffset:
+          x: 0
+          y: 0
+          z: 0
+        velocity:
+          magnitude: 1
+          directions:
+            - direction: lineForward
+              weight: 1
+        airResistance: 0.1
+        acceleration:
+          magnitude: 0
+          directions:
+            - direction: ground
+              weight: 1
+        lineFollow: 0
+        randomOffsets:
+          velocity:
+            range: 0.2
+            distributionEasing: QuadOut
+    unsupported: null
+  - id: 6431a341-a6f8-43a2-b4f4-3220c1245a2a
+    title: untitled.txt
+    kind: text
+    filePath: J:\making\git\GameBase\assets\new-folder\untitled.txt
+    document: null
+    unsupported:
+      text: aaaa
+      binary: false
+      image: false
+  - id: 82e25750-06db-416c-bf0a-498fad50f115
+    title: 検証用.gbparticle
     kind: particle
-    filePath: J:\making\git\GameBase\assets\new-folder\untitled.gbparticle
+    filePath: J:\making\git\GameBase\assets\new-folder\検証用.gbparticle
     document:
       formatVersion: "0.0"
       kind: particle
-      uuid: 8c54260d-3136-4c2b-9b74-ac7be34231b8
-      title: 新しい粒子
+      uuid: 20b34b34-d062-422f-b1b0-6f6fefb27d30
       description: ""
       ai:
         initiallyAiGenerated: false
@@ -119,22 +110,39 @@ tabs:
           model: ""
           prompt: ""
       data:
-        shape: square
-        color: "#77d9ff"
-        alpha: 1
+        shape: circle
+        imagePath: ""
+        orientation: "0"
+        glowColorMode: AHSV
+        glowColor:
+          mode: AHSV
+          a: 1
+          r: 0.37254901960784315
+          g: 0.3058823529411765
+          b: 0.49411764705882355
+          h: 0.6116071428571429
+          s: 0.7567567567567568
+          v: 0.5803921568627451
+        coreColorMode: ARGB
+        coreColor:
+          mode: ARGB
+          a: 1
+          r: 1
+          g: 1
+          b: 1
         glow: 0
-        size: 100
+        size: 200
         trail:
-          enabled: true
+          enabled: false
           length: 0.25
           fade: 0.8
         positionOffset:
-          x: 2
-          y: 3
+          x: 0
+          y: 0
           z: 0
         randomOffsets:
           size:
-            range: 0.5
+            range: 0.2
             distributionEasing: null
           alpha:
             range: 0.1
@@ -144,11 +152,20 @@ tabs:
             range: 0.15
             periodSeconds: 1.2
             easing: QuadOut
-activeTabId: ed85c303-4531-4500-b281-32e9f97fc7f1
+        rotation: 1
+    unsupported: null
+activeTabId: 82e25750-06db-416c-bf0a-498fad50f115
 history:
-  - ef096f7e-47b5-4e00-ac82-76f22d2a2639
-  - 97181d96-ea74-40ff-b6c5-cdf1f9a3ad58
-  - d92e99ce-eecd-4fe3-8da4-0f4348859b83
-  - 97181d96-ea74-40ff-b6c5-cdf1f9a3ad58
-  - ed85c303-4531-4500-b281-32e9f97fc7f1
-historyIndex: 4
+  - 0e777181-b4e1-43d9-9dd9-0bd86abb03b3
+  - 688d0f82-6234-484a-8035-b9096a9f9c12
+  - 0e777181-b4e1-43d9-9dd9-0bd86abb03b3
+  - 6431a341-a6f8-43a2-b4f4-3220c1245a2a
+  - 688d0f82-6234-484a-8035-b9096a9f9c12
+  - 6431a341-a6f8-43a2-b4f4-3220c1245a2a
+  - 0e777181-b4e1-43d9-9dd9-0bd86abb03b3
+  - 82e25750-06db-416c-bf0a-498fad50f115
+  - 688d0f82-6234-484a-8035-b9096a9f9c12
+  - 0e777181-b4e1-43d9-9dd9-0bd86abb03b3
+  - 82e25750-06db-416c-bf0a-498fad50f115
+historyIndex: 10
+particleMotionAmount: 1

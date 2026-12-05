@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package gamebase.particle;
+
+message PartReference {
+  string path = 1;
+  string uuid = 2;
+}
+
+message Echo {
+  // 繰り返し回数
+  uint32 count = 1;
+  // 繰り返しの間隔
+  float interval = 2;
+  string position_delta_json = 3;
+  string rotation_delta_json = 4;
+  string scale_delta_json = 5;
+}
+
+message TimelineItem {
+  // ラインパス
+  PartReference line = 1;
+  // 開始
+  float start_time = 2;
+  // 終了
+  float end_time = 3;
+  string position_json = 4;
+  string rotation_json = 5;
+  string scale_json = 6;
+  // フェードイン
+  float fade_in = 7;
+  // フェードアウト
+  float fade_out = 8;
+  Echo echo = 9;
+}
+
+message ParticleScenario {
+  string format_version = 1;
+  string uuid = 2;
+  // タイムライン配置
+  repeated TimelineItem timeline = 3;
+  oneof output {
+    // 出力先 (ワークスペース相対)
+    string output_path = 4;
+  }
+}
