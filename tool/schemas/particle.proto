@@ -3,6 +3,7 @@ syntax = "proto3";
 package gamebase.particle;
 
 import "google/protobuf/empty.proto";
+import "common.proto";
 
 message ParticleVec3 {
   // 表示名: X
@@ -13,32 +14,30 @@ message ParticleVec3 {
   float z = 3;
 }
 
-message ParticleColor {
-  // 表示名: 形式
-  string mode = 1;
-  // 表示名: A
-  float alpha = 2;
-  // 表示名: R
-  float r = 3;
-  // 表示名: G
-  float g = 4;
-  // 表示名: B
-  float b = 5;
-  // 表示名: H
-  float h = 6;
-  // 表示名: S
-  float s = 7;
-  // 表示名: V
-  float v = 8;
-}
-
-message Particle {
-  string format_version = 1;
-  string uuid = 2;
+message ParticleShape {
   // 表示名: 向き：カメラ方向 0 — ランダム方向 1
   float orientation = 5;
   // 表示名: 回転（正面）
   float rotation = 6;
+}
+
+message ParticleShapeDetail {
+  // フラット化
+  ParticleShape shape = 5;
+}
+
+message ParticleImageDetail {
+  // 表示名: 画像の参照
+  // コンポーネント: 画像へのリンク
+  string image = 6;
+
+  // フラット化
+  ParticleShape shape = 5;
+}
+
+message Particle {
+  CommonHeader header = 1;
+
   // 表示名: 発光強度
   float glow = 9;
   // 表示名: サイズ
@@ -48,19 +47,25 @@ message Particle {
     // 表示名: 円
     google.protobuf.Empty circle = 3;
     // 表示名: 正三角
-    google.protobuf.Empty triangle = 14;
+    ParticleShapeDetail triangle = 14;
     // 表示名: 画像指定
-    // 表示名: 画像パス
-    string image_path = 4;
+    ParticleImageDetail image = 4;
   }
   // 表示名: 中心の色
-  oneof inner_color = 8;
+  oneof inner_color {
+    ArgbColor inner_argb = 8;
+    AhsvColor inner_ahsv = 19;
+  }
   // 表示名: 外側の色
-  Color outer_color = 7;
+  oneof outer_color {
+    ArgbColor outer_argb = 7;
+    AhsvColor outer_ahsv = 20;
+  }
   // 表示名: 発光の色
-  Color glow_color = 7;
-  
+  Color glow_color = 18;
   // 表示名: 残光の減衰
   // 説明：1/60秒後の残光の不透明度
   float glow_time = 17;
+  // 表示名: 位置オフセット
+  ParticleVec3 position_offset = 12;
 }

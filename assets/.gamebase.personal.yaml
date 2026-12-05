@@ -116,7 +116,7 @@ tabs:
         glowColorMode: AHSV
         glowColor:
           mode: AHSV
-          a: 1
+          a: 0
           r: 0.37254901960784315
           g: 0.3058823529411765
           b: 0.49411764705882355
@@ -131,7 +131,7 @@ tabs:
           g: 1
           b: 1
         glow: 0
-        size: 200
+        size: 20
         trail:
           enabled: false
           length: 0.25
@@ -153,6 +153,9 @@ tabs:
             periodSeconds: 1.2
             easing: QuadOut
         rotation: 1
+        innerColorMode: ARGB
+        innerColor:
+          mode: ARGB
     unsupported: null
 activeTabId: 82e25750-06db-416c-bf0a-498fad50f115
 history:

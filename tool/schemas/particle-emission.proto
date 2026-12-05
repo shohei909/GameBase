@@ -3,28 +3,33 @@ syntax = "proto3";
 package gamebase.particle;
 
 message Vec3 {
-  // X
+  // 表示名: X
   float x = 1;
-  // Y
+  // 表示名: Y
   float y = 2;
-  // Z
+  // 表示名: Z
   float z = 3;
 }
 
 message ParticleEmissionRule {
-  string format_version = 1;
-  string uuid = 2;
-  // 放出開始時間 (0〜1)
+  CommonHeader header = 1;
+  
+  // 表示名: 放出開始時間 (0〜1)
   float start_time = 3;
-  // 放出終了時間 (0〜1)
+  
+  // 表示名: 放出終了時間 (0〜1)
   float end_time = 4;
-  // 開始時の放出量
+  
+  // 表示名: 開始時の放出量
   float start_rate = 5;
-  // 終了時の放出量
+  
+  // 表示名: 終了時の放出量
   float end_rate = 6;
-  // 放出量イージング
+  
+  // 表示名: 放出量イージング
   string rate_easing = 7;
-  // 初期位置オフセット
+
+  // 表示名: 初期位置オフセット
   Vec3 initial_offset = 8;
   string data_json = 9;
 }

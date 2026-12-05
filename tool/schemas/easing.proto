@@ -2,16 +2,11 @@ syntax = "proto3";
 
 package gamebase.particle;
 
-message Vec2 {
-  // X
-  float x = 1;
-  // Y
-  float y = 2;
-}
-
 message Easing {
-  string format_version = 1;
-  string uuid = 2;
-  // ベジェ制御点
+  CommonHeader header = 1;
+
+  // 表示名: ベジェ制御点
+  // コンポーネント: スプレッドシート
+  // プレビュー上のドラッグ&ドロップでも操作可能
   repeated Vec2 control_points = 3;
 }

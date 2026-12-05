@@ -1,31 +1,75 @@
 syntax = "proto3";
 package gamebase.particle;
 
+message Vec2 {
+  // 表示名: X
+  float x = 1;
+  // 表示名: Y
+  float y = 2;
+}
+
+message Vec3 {
+  // 表示名: X
+  float x = 1;
+  // 表示名: Y
+  float y = 2;
+  // 表示名: Z
+  float z = 3;
+}
+
+message CommonHeader {
+  // 表示名なし
+  // 編集不可
+  string format_version = 1;
+
+  // 表示名なし
+  // 編集不可
+  string uuid = 2;
+}
+
+// 色空間/色要素/カラーピッカーの順で横並びで表示する
 message Color {
-    // RGB
-    ArgbColor core_argb = 8;
-    // HSV
-    AhsvColor core_ahsv = 16;
+  oneof value {
+    // 表示名: RGB
+    ArgbColor argb = 1;
+    // 表示名: HSV
+    AhsvColor ahsv = 2;
+  }
 }
 
 message ArgbColor {
-  // A
+  // 表示名: A
+  // 説明: 不透明度
   float alpha = 1;
-  // R
+  // 表示名: R
+  // 説明: 赤
   float r = 2;
-  // G
+  // 表示名: G
+  // 説明: 緑
   float g = 3;
-  // B
+  // 表示名: B
+  // 説明: 青
   float b = 4;
 }
 
 message AhsvColor {
-  // A
+  // 表示名: A
+  // 説明: 不透明度
   float alpha = 1;
-  // H
+  // 表示名: H
+  // 説明: 色相
   float h = 2;
-  // S
+  // 表示名: S
+  // 説明: 彩度
   float s = 3;
-  // V
+  // 表示名: V
+  // 説明: 明度
   float v = 4;
+}
+
+message PartReference {
+  string path = 1;
+  
+  // 表示無し
+  string uuid = 2;
 }
